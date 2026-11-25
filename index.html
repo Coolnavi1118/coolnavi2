@@ -216,12 +216,12 @@
         <div id="map-bottom-banner" class="map-banner"></div>
       </section>
 
-      <!-- ================= 4. 未来型ARナビ案内画面 ================= -->
+      <!-- ================= 4. ARで道案内画面 ================= -->
       <section id="tab-view-ar" class="tab-view">
-        <div id="ar-container">
+        <div id="ar-container" class="live-ar-wrapper">
           <video id="ar-video" autoplay playsinline muted></video>
 
-          <!-- 2Dレーダー背景 -->
+          <!-- 2Dレーダー背景 (カメラ無効時・センサー専用) -->
           <div class="ar-radar-bg">
             <div class="radar-circle circle-1"></div>
             <div class="radar-circle circle-2"></div>
@@ -231,7 +231,7 @@
             <div class="radar-self-dot"></div>
           </div>
 
-          <!-- AR空間浮遊ピン -->
+          <!-- AR空間浮遊ピン (目的地の方角を向いたときに表示) -->
           <div id="ar-floating-pin" class="ar-floating-pin">
             <div class="pin-bubble-glow">
               <span class="pin-icon">🏛️</span>
@@ -243,72 +243,106 @@
             <div class="pin-stem"></div>
           </div>
 
-          <!-- 未来型AR HUD -->
-          <div class="ar-hud-future">
-            <!-- 上部ステータス -->
-            <div class="ar-top-bar-glass">
-              <div class="ar-target-info">
-                <span class="ar-target-badge">避難誘導ターゲット</span>
-                <span id="ar-target-name" class="ar-target-title">施設を選択してください</span>
-              </div>
-              <div class="ar-top-buttons">
-                <button id="btn-toggle-ar-mode" class="ar-btn-glass">🛣️ 道路交差点ナビ</button>
-                <button id="btn-close-ar" class="ar-btn-close-glass">✕</button>
-              </div>
-            </div>
+          <!-- ARライブビュー全体UIレイアウト -->
+          <div class="live-ar-ui">
 
-            <!-- ターンバイターン指示カード -->
-            <div id="ar-turn-card" class="ar-turn-card-glass">
-              <div id="ar-turn-icon" class="turn-icon-glow">↱</div>
-              <div class="turn-body">
-                <div id="ar-turn-instruction" class="turn-instruction-text">次の交差点を右折</div>
-                <div id="ar-turn-step-count" class="turn-step-text">交差点ナビゲーション</div>
-              </div>
-            </div>
+            <!-- 上部ヘッダーバー -->
+            <header class="live-ar-header">
+              <h2 class="live-ar-heading">ARで道案内</h2>
+              <div id="ar-target-name" class="live-ar-target-name">施設を選択してください</div>
+            </header>
 
-            <!-- 日陰アシストバナー (AR画面) -->
-            <div id="ar-shade-banner" class="ar-shade-banner">
-              ☂️ 直射日光を避け、建物の日陰側を進んでください
-            </div>
+            <!-- 中央カメラビューポート (右上に表示バッジ & 路面に立体プロジェクション矢印) -->
+            <div class="live-ar-viewport">
+              <div class="live-ar-badge">表示イメージ</div>
 
-            <!-- 中央3Dコンパスターゲットリング & 矢印 -->
-            <div class="ar-center-stage">
-              <div id="ar-target-ring" class="ar-target-ring">
-                <div class="ring-pulse"></div>
-                <div id="ar-direction-arrow" class="ar-arrow-future">
-                  <svg viewBox="0 0 100 100" class="arrow-svg">
-                    <polygon points="50,6 88,78 50,60 12,78" fill="currentColor" />
-                  </svg>
+              <!-- 路面に投影された3Dパースペクティブ矢印 -->
+              <div class="live-ar-ground-plane">
+                <div id="live-ar-arrow-stage" class="live-ar-arrow-stage straight">
+                  <!-- 直進矢印 (手前から奥へ伸びる立体矢印) -->
+                  <div class="road-arrow-mesh arrow-straight">
+                    <svg viewBox="0 0 160 260" class="svg-arrow">
+                      <defs>
+                        <linearGradient id="cyanGradStraight" x1="0%" y1="100%" x2="0%" y2="0%">
+                          <stop offset="0%" stop-color="#00A5CF"/>
+                          <stop offset="50%" stop-color="#00C8E5"/>
+                          <stop offset="100%" stop-color="#26E5FF"/>
+                        </linearGradient>
+                        <filter id="cyanGlowStraight" x="-20%" y="-20%" width="140%" height="140%">
+                          <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="rgba(0,180,220,0.5)"/>
+                        </filter>
+                      </defs>
+                      <!-- 手前幅広・奥へ伸びるパース直進矢印 -->
+                      <polygon points="56,250 104,250 100,95 142,95 80,10 18,95 60,95"
+                               fill="url(#cyanGradStraight)" filter="url(#cyanGlowStraight)" />
+                    </svg>
+                  </div>
+
+                  <!-- 右折矢印 (路面で右に折れ曲がる) -->
+                  <div class="road-arrow-mesh arrow-right">
+                    <svg viewBox="0 0 260 160" class="svg-arrow">
+                      <defs>
+                        <linearGradient id="cyanGradRight" x1="0%" y1="100%" x2="100%" y2="0%">
+                          <stop offset="0%" stop-color="#00A5CF"/>
+                          <stop offset="60%" stop-color="#00C8E5"/>
+                          <stop offset="100%" stop-color="#26E5FF"/>
+                        </linearGradient>
+                        <filter id="cyanGlowRight" x="-20%" y="-20%" width="140%" height="140%">
+                          <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="rgba(0,180,220,0.5)"/>
+                        </filter>
+                      </defs>
+                      <!-- 下から奥へ進み右へ鋭く折れる路面右折矢印 -->
+                      <path d="M 50,150 L 92,150 L 92,90 Q 92,62 120,62 L 155,62 L 155,95 L 235,50 L 155,5 L 155,38 L 115,38 Q 62,38 56,80 Z"
+                            fill="url(#cyanGradRight)" filter="url(#cyanGlowRight)" />
+                    </svg>
+                  </div>
+
+                  <!-- 左折矢印 (路面で左に折れ曲がる) -->
+                  <div class="road-arrow-mesh arrow-left">
+                    <svg viewBox="0 0 260 160" class="svg-arrow">
+                      <defs>
+                        <linearGradient id="cyanGradLeft" x1="100%" y1="100%" x2="0%" y2="0%">
+                          <stop offset="0%" stop-color="#00A5CF"/>
+                          <stop offset="60%" stop-color="#00C8E5"/>
+                          <stop offset="100%" stop-color="#26E5FF"/>
+                        </linearGradient>
+                        <filter id="cyanGlowLeft" x="-20%" y="-20%" width="140%" height="140%">
+                          <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="rgba(0,180,220,0.5)"/>
+                        </filter>
+                      </defs>
+                      <!-- 下から奥へ進み左へ鋭く折れる路面左折矢印 -->
+                      <path d="M 210,150 L 168,150 L 168,90 Q 168,62 140,62 L 105,62 L 105,95 L 25,50 L 105,5 L 105,38 L 145,38 Q 198,38 204,80 Z"
+                            fill="url(#cyanGradLeft)" filter="url(#cyanGlowLeft)" />
+                    </svg>
+                  </div>
+
+                  <!-- 後方振り向きインジケーター -->
+                  <div class="road-arrow-mesh arrow-back">
+                    <div class="arrow-back-pill">↷ 後ろを向いてください</div>
+                  </div>
                 </div>
               </div>
-              <!-- ジャイロ地平線バー -->
-              <div id="ar-horizon-bar" class="ar-horizon-line"></div>
-              <div id="ar-guide-message" class="ar-guide-pill">正面へ直進</div>
             </div>
 
-            <!-- 下部パネル -->
-            <div class="ar-bottom-panel-glass">
-              <div class="ar-stats-row-glass">
-                <div class="ar-stat-col">
-                  <span id="ar-distance-text" class="stat-highlight">あと -- m</span>
-                  <span class="stat-lbl">目的地までの実歩行距離</span>
-                </div>
-                <div class="ar-stat-col text-right">
-                  <span id="ar-walking-text" class="stat-sub-highlight">徒歩 約--分</span>
-                  <span class="stat-lbl">到着予想時間</span>
-                </div>
+            <!-- 下部ナビゲーションパネル -->
+            <footer class="live-ar-footer">
+              <div id="live-ar-instruction" class="live-ar-instruction">この道を直進してください</div>
+
+              <div class="live-ar-distance">
+                <span class="dist-prefix">あと</span>
+                <span id="live-ar-distance-num" class="dist-number">--</span>
+                <span id="live-ar-distance-unit" class="dist-unit">m</span>
               </div>
 
-              <div id="ar-compass-heading" class="ar-telemetry-text">
-                HEADING --° | BEARING --°
-              </div>
+              <div class="live-ar-credit">CoolNavi</div>
 
-              <div class="ar-bottom-actions">
-                <button id="btn-toggle-ar-camera" class="btn-hud-action">
-                  🧭 2Dレーダー
-                </button>
-              </div>
-            </div>
+              <button id="btn-live-ar-back" class="btn-live-ar-back" onclick="window.CoolNaviApp.switchTab('map')">
+                地図に戻る
+              </button>
+
+              <p class="live-ar-safety-notice">画面を確認するときは、立ち止まってください。</p>
+            </footer>
+
           </div>
         </div>
       </section>

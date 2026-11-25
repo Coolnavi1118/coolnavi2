@@ -249,34 +249,54 @@ const ARManager = {
     let relativeAngle = (targetBearing - this.deviceHeading + 360) % 360;
     if (relativeAngle > 180) relativeAngle -= 360;
 
-    let directionText = "この方向へ直進";
+    let mainInstruction = "この道を直進してください";
+    let arrowMode = "straight";
     let isStraight = false;
 
-    if (Math.abs(relativeAngle) <= 15) {
-      directionText = "【正面】直進してください";
-      isStraight = true;
-      // ロックオン時サウンド & バイブレーション
-      if (!this.wasStraight) {
-        SoundFX.playLockOn();
-        if (navigator.vibrate) navigator.vibrate(20);
-      }
-    } else if (relativeAngle > 15 && relativeAngle <= 65) {
-      directionText = "ななめ右方向 ↗";
-    } else if (relativeAngle > 65 && relativeAngle <= 115) {
-      directionText = "右を向いてください ➔";
-    } else if (relativeAngle > 115 && relativeAngle <= 160) {
-      directionText = "右うしろ方向 ↘";
-    } else if (relativeAngle < -15 && relativeAngle >= -65) {
-      directionText = "ななめ左方向 ↖";
-    } else if (relativeAngle < -65 && relativeAngle >= -115) {
-      directionText = "左を向いてください ⬅";
-    } else if (relativeAngle < -115 && relativeAngle >= -160) {
-      directionText = "左うしろ方向 ↙";
+    // 道路ステップの曲がり角案内がある場合
+    const isStepNear = currentStepInfo && currentStepInfo.distanceToNextStep <= 50;
+    if (isStepNear && (turnAction.includes('right') || turnAction === 'sharp right' || turnAction === 'slight right')) {
+      mainInstruction = "右に曲がってください";
+      arrowMode = "right";
+    } else if (isStepNear && (turnAction.includes('left') || turnAction === 'sharp left' || turnAction === 'slight left')) {
+      mainInstruction = "左に曲がってください";
+      arrowMode = "left";
     } else {
-      directionText = "後ろを向いてください ↷";
+      // 端末の向きと目的地方位の角度差に基づく判定
+      if (Math.abs(relativeAngle) <= 30) {
+        mainInstruction = "この道を直進してください";
+        arrowMode = "straight";
+        isStraight = true;
+        // 正面ロックオン時サウンド & 振動
+        if (!this.wasStraight) {
+          SoundFX.playLockOn();
+          if (navigator.vibrate) navigator.vibrate(20);
+        }
+      } else if (relativeAngle > 30 && relativeAngle <= 125) {
+        mainInstruction = "右に曲がってください";
+        arrowMode = "right";
+      } else if (relativeAngle < -30 && relativeAngle >= -125) {
+        mainInstruction = "左に曲がってください";
+        arrowMode = "left";
+      } else {
+        mainInstruction = "後ろを向いてください";
+        arrowMode = "back";
+      }
+    }
+
+    if (finalDistance <= 20) {
+      mainInstruction = "目的地に到着しました";
     }
 
     this.wasStraight = isStraight;
+
+    // 距離の数値と単位の分離 (例: "120", "m")
+    let distNum = Math.round(targetDistance);
+    let distUnit = "m";
+    if (targetDistance >= 1000) {
+      distNum = (targetDistance / 1000).toFixed(1);
+      distUnit = "km";
+    }
 
     // 3D空間浮遊ピンのスクリーン投影 (FOV 65度)
     const horizontalFov = 65;
@@ -295,6 +315,10 @@ const ARManager = {
       navMode: this.navMode,
       targetDistance,
       formattedTargetDistance: formatDistance(targetDistance),
+      distNum,
+      distUnit,
+      mainInstruction,
+      arrowMode,
       finalDistance,
       formattedFinalDistance: formatDistance(finalDistance),
       walkingMinutes: calculateWalkingMinutes(finalDistance),
@@ -304,7 +328,7 @@ const ARManager = {
       pitch: this.devicePitch,
       roll: this.deviceRoll,
       relativeAngle,
-      directionText,
+      directionText: mainInstruction,
       turnIcon,
       turnAction,
       stepInstruction,

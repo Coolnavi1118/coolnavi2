@@ -122,12 +122,20 @@ window.CoolNaviApp = {
       });
     }
 
-    // AR終了
+    // AR終了 / 地図に戻る
     const btnCloseAR = document.getElementById('btn-close-ar');
     if (btnCloseAR) {
       btnCloseAR.addEventListener('click', () => {
         ARManager.stopAR();
-        this.switchTab('home');
+        this.switchTab('map');
+      });
+    }
+
+    const btnLiveBack = document.getElementById('btn-live-ar-back');
+    if (btnLiveBack) {
+      btnLiveBack.addEventListener('click', () => {
+        ARManager.stopAR();
+        this.switchTab('map');
       });
     }
 
@@ -435,6 +443,7 @@ window.CoolNaviApp = {
     }
 
     this.currentTab = tabName;
+    document.body.classList.toggle('in-ar-mode', tabName === 'ar');
 
     document.querySelectorAll('.tab-view').forEach(view => view.classList.remove('active'));
     const targetView = document.getElementById(`tab-view-${tabName}`);
@@ -715,55 +724,37 @@ window.CoolNaviApp = {
   },
 
   renderAROverlay(state) {
-    const arrowEl = document.getElementById('ar-direction-arrow');
-    const targetRing = document.getElementById('ar-target-ring');
-    const distEl = document.getElementById('ar-distance-text');
-    const walkEl = document.getElementById('ar-walking-text');
-    const guideEl = document.getElementById('ar-guide-message');
-    const compassHeadingEl = document.getElementById('ar-compass-heading');
-    const radarIndicator = document.getElementById('radar-target-dot');
-    const horizonBar = document.getElementById('ar-horizon-bar');
-    const shadeBanner = document.getElementById('ar-shade-banner');
-
-    const turnCard = document.getElementById('ar-turn-card');
-    const turnIconEl = document.getElementById('ar-turn-icon');
-    const turnTextEl = document.getElementById('ar-turn-instruction');
-    const turnStepEl = document.getElementById('ar-turn-step-count');
+    const instructionEl = document.getElementById('live-ar-instruction');
+    const distNumEl = document.getElementById('live-ar-distance-num');
+    const distUnitEl = document.getElementById('live-ar-distance-unit');
+    const arrowStageEl = document.getElementById('live-ar-arrow-stage');
     const floatingPin = document.getElementById('ar-floating-pin');
+    const radarIndicator = document.getElementById('radar-target-dot');
 
-    // 1. 中央コンパス矢印の回転 & ロックオン発光
-    if (arrowEl) {
-      arrowEl.style.transform = `rotate(${state.relativeAngle}deg)`;
-      if (state.isStraight) {
-        arrowEl.classList.add('locked-on');
-        if (targetRing) targetRing.classList.add('locked-on');
+    // 1. メイン道案内指示テキスト (「この道を直進してください」「右に曲がってください」)
+    if (instructionEl) {
+      instructionEl.textContent = state.mainInstruction;
+    }
+
+    // 2. 残り距離表示 (「あと 120 m」)
+    if (distNumEl) distNumEl.textContent = state.distNum;
+    if (distUnitEl) distUnitEl.textContent = state.distUnit;
+
+    // 3. 路面3Dプロジェクション矢印の切り替え & 方位連動
+    if (arrowStageEl) {
+      // 矢印モードクラスを適用 (straight / right / left / back)
+      arrowStageEl.className = `live-ar-arrow-stage ${state.arrowMode}`;
+
+      // 直進時はコンパス方位に合わせて路面上の矢印をリアルタイム傾斜 (±25度以内)
+      if (state.arrowMode === 'straight') {
+        const subtleAngle = Math.max(-25, Math.min(25, state.relativeAngle * 0.7));
+        arrowStageEl.style.transform = `rotateX(58deg) rotateZ(${subtleAngle}deg)`;
       } else {
-        arrowEl.classList.remove('locked-on');
-        if (targetRing) targetRing.classList.remove('locked-on');
+        arrowStageEl.style.transform = 'rotateX(58deg)';
       }
     }
 
-    // 2. ジャイロ地平線インジケーター (ロール傾きに追従)
-    if (horizonBar) {
-      horizonBar.style.transform = `rotate(${-state.roll}deg) translateY(${state.screenYPercent * 2}px)`;
-    }
-
-    // 3. ターンバイターン指示カード
-    if (turnCard && state.currentStepInfo) {
-      turnCard.style.display = 'flex';
-      if (turnIconEl) turnIconEl.textContent = state.turnIcon;
-      if (turnTextEl) turnTextEl.textContent = state.stepInstruction;
-      if (turnStepEl) {
-        turnStepEl.textContent = `交差点 ${state.currentStepInfo.stepIndex + 1} / ${state.currentStepInfo.totalSteps}`;
-      }
-    }
-
-    // 4. 日陰アシストバナー
-    if (shadeBanner && state.shadeAdvice) {
-      shadeBanner.textContent = `☂️ ${state.shadeAdvice.text}`;
-    }
-
-    // 5. 3D空間浮遊ピン
+    // 4. 3D空間浮遊ピン (目的地の方角をカメラ越しに見たときに表示)
     if (floatingPin) {
       if (state.isVisibleInScreen && state.isCameraActive) {
         floatingPin.style.display = 'flex';
@@ -777,13 +768,7 @@ window.CoolNaviApp = {
       }
     }
 
-    if (distEl) distEl.textContent = `あと ${state.formattedFinalDistance}`;
-    if (walkEl) walkEl.textContent = `徒歩 約${state.walkingMinutes}分`;
-    if (guideEl) guideEl.textContent = state.directionText;
-    if (compassHeadingEl) {
-      compassHeadingEl.textContent = `HEADING ${Math.round(state.heading)}° | BEARING ${Math.round(state.targetBearing)}°`;
-    }
-
+    // 5. 2Dレーダー用インジケーター (カメラオフ時のバックアップ)
     if (radarIndicator) {
       const rad = (state.relativeAngle - 90) * (Math.PI / 180);
       const radius = 64;
