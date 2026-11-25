@@ -307,6 +307,43 @@ const ARManager = {
     const pitchDiff = (this.devicePitch - targetPitch);
     let screenYPercent = Math.max(-38, Math.min(38, pitchDiff * 0.7));
 
+    // ==========================================
+    // 道路・路面アンカー (Virtual Ground Plane) 計算
+    // ==========================================
+    // 歩行時の標準見下ろし角度 (約58〜62度) を基準に、
+    // 端末の上下傾き(Pitch)・左右向き(Heading)・水平傾き(Roll)から
+    // 実際の地面の位置に矢印をピタッと固定する座標を計算
+    const standardWalkPitch = 60;
+    const pitchDelta = this.devicePitch - standardWalkPitch;
+
+    // 地面アンカー Y座標 (上下傾き追従: 上を向くと地面は下へ、下を向くと地面は上へ)
+    const groundAnchorY = Math.max(-180, Math.min(220, pitchDelta * 5.5));
+
+    // 地面アンカー X座標 (左右向き追従: 道路がある方角の地面に固定)
+    const groundAnchorX = Math.max(-260, Math.min(260, (relativeAngle / 28) * 160));
+
+    // 路面上の遠近チルト角 (見下ろし角度に応じた寝そべり感)
+    const groundTiltX = Math.max(30, Math.min(72, 58 - (pitchDelta * 0.35)));
+
+    // ロール補正 (スマホが傾いても地面の水平をキープ)
+    const groundRoll = -this.deviceRoll;
+
+    // 視界追従・透明度 (空を向いた時や道路から大きく視線が外れた時はスムーズにフェード)
+    let groundOpacity = 1;
+    if (this.devicePitch >= 82) {
+      groundOpacity = Math.max(0, 1 - (this.devicePitch - 82) / 8);
+    } else if (Math.abs(relativeAngle) > 38) {
+      groundOpacity = Math.max(0, 1 - (Math.abs(relativeAngle) - 38) / 18);
+    }
+
+    const groundAnchor = {
+      x: groundAnchorX,
+      y: groundAnchorY,
+      tiltX: groundTiltX,
+      roll: groundRoll,
+      opacity: groundOpacity
+    };
+
     // 日陰歩行アドバイス
     const shadeAdvice = getShadeAdvice(targetBearing, this.currentLocation.latitude, this.currentLocation.longitude);
 
@@ -319,6 +356,7 @@ const ARManager = {
       distUnit,
       mainInstruction,
       arrowMode,
+      groundAnchor,
       finalDistance,
       formattedFinalDistance: formatDistance(finalDistance),
       walkingMinutes: calculateWalkingMinutes(finalDistance),

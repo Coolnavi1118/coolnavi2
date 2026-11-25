@@ -740,17 +740,18 @@ window.CoolNaviApp = {
     if (distNumEl) distNumEl.textContent = state.distNum;
     if (distUnitEl) distUnitEl.textContent = state.distUnit;
 
-    // 3. 路面3Dプロジェクション矢印の切り替え & 方位連動
-    if (arrowStageEl) {
-      // 矢印モードクラスを適用 (straight / right / left / back)
+    // 3. 路面3Dプロジェクション矢印 (カメラを動かしても道路の地面に固定される仮想アンカー)
+    if (arrowStageEl && state.groundAnchor) {
+      const g = state.groundAnchor;
       arrowStageEl.className = `live-ar-arrow-stage ${state.arrowMode}`;
+      arrowStageEl.style.opacity = g.opacity;
 
-      // 直進時はコンパス方位に合わせて路面上の矢印をリアルタイム傾斜 (±25度以内)
+      // 直進・カーブ・後方の各モードに応じて、道路の地面座標へ3Dトランスフォーム
       if (state.arrowMode === 'straight') {
-        const subtleAngle = Math.max(-25, Math.min(25, state.relativeAngle * 0.7));
-        arrowStageEl.style.transform = `rotateX(58deg) rotateZ(${subtleAngle}deg)`;
+        const subtleAngle = Math.max(-20, Math.min(20, state.relativeAngle * 0.5));
+        arrowStageEl.style.transform = `translate3d(${g.x}px, ${g.y}px, 0) rotateZ(${g.roll}deg) rotateX(${g.tiltX}deg) rotateZ(${subtleAngle}deg)`;
       } else {
-        arrowStageEl.style.transform = 'rotateX(58deg)';
+        arrowStageEl.style.transform = `translate3d(${g.x}px, ${g.y}px, 0) rotateZ(${g.roll}deg) rotateX(${g.tiltX}deg)`;
       }
     }
 
