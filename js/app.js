@@ -256,16 +256,34 @@ window.CoolNaviApp = {
     const msgEl = document.getElementById('weather-message');
     const humidityEl = document.getElementById('weather-humidity');
     const wbgtEl = document.getElementById('weather-wbgt');
+    const recEnvEl = document.getElementById('weather-recommended-env');
+    const artEl = document.getElementById('weather-art');
 
     if (tempEl) tempEl.textContent = `${weather.currentTemp}℃`;
     if (maxTempEl) maxTempEl.textContent = `最高 ${weather.maxTemp}℃`;
-    if (humidityEl) humidityEl.textContent = `${weather.humidity || 65}%`;
-    if (wbgtEl) wbgtEl.textContent = `${weather.wbgt || 29}℃`;
+    if (humidityEl) humidityEl.textContent = `${weather.humidity || 55}%`;
+    if (wbgtEl) wbgtEl.textContent = `${weather.wbgt || 14}℃`;
+    if (recEnvEl) {
+      recEnvEl.textContent = weather.recommendedEnv || (weather.currentTemp >= 28 ? '強冷房' : '快適 (休憩)');
+    }
+
+    if (artEl) {
+      artEl.textContent = weather.currentTemp >= 31 ? '☀️' : weather.currentTemp >= 24 ? '🌤️' : '🍃';
+    }
 
     if (alertEl) {
       alertEl.textContent = weather.heatStrokeAlert;
-      alertEl.className = weather.heatStrokeAlert.includes('危険') ? 'weather-alert danger-high pulse-glow' :
-                          weather.heatStrokeAlert.includes('厳重') ? 'weather-alert danger pulse-glow' : 'weather-alert pulse-glow';
+      let badgeClass = 'weather-alert-pill safe';
+      if (weather.heatStrokeAlert.includes('危険')) {
+        badgeClass = 'weather-alert-pill danger-high';
+      } else if (weather.heatStrokeAlert.includes('厳重')) {
+        badgeClass = 'weather-alert-pill danger';
+      } else if (weather.heatStrokeAlert.includes('警戒')) {
+        badgeClass = 'weather-alert-pill warning';
+      } else if (weather.heatStrokeAlert.includes('注意')) {
+        badgeClass = 'weather-alert-pill notice';
+      }
+      alertEl.className = badgeClass;
     }
     if (msgEl) msgEl.textContent = weather.message;
   },

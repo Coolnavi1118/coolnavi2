@@ -71,11 +71,11 @@
         <div class="weather-glass-hero">
           <div class="weather-hero-top">
             <div class="temp-big-wrap">
-              <span class="weather-art">☀️</span>
+              <span id="weather-art" class="weather-art">🌤️</span>
               <span id="weather-temp" class="temp-val">--℃</span>
             </div>
             <div class="alert-capsule-col">
-              <span id="weather-alert-badge" class="weather-alert-pill">⚠️ 熱中症注意</span>
+              <span id="weather-alert-badge" class="weather-alert-pill safe">気象情報 取得中</span>
               <span id="weather-max-temp" class="weather-sub-text">最高 --℃</span>
             </div>
           </div>
@@ -91,13 +91,13 @@
               <span class="w-metric-label">空気中湿度</span>
             </div>
             <div class="w-metric-box">
-              <span class="w-metric-num">強冷房</span>
+              <span class="w-metric-num" id="weather-recommended-env">--</span>
               <span class="w-metric-label">推奨避難環境</span>
             </div>
           </div>
 
           <p id="weather-message" class="weather-advice-glass">
-            「まだ大丈夫」と我慢せず、すぐ近くのクーリングシェルターで体温を下げましょう。
+            現在地の気象状況を確認中...
           </p>
         </div>
 

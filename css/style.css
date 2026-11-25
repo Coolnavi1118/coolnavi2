@@ -243,19 +243,43 @@ body {
 }
 
 .weather-alert-pill {
-  background: rgba(251, 113, 133, 0.15);
-  color: var(--accent-rose);
-  border: 1px solid rgba(251, 113, 133, 0.35);
+  background: rgba(52, 211, 153, 0.15);
+  color: #6EE7B7;
+  border: 1px solid rgba(52, 211, 153, 0.35);
   font-size: 0.72rem;
   font-weight: 700;
   padding: 4px 12px;
   border-radius: var(--radius-full);
 }
 
-.weather-alert-pill.danger-high {
-  background: rgba(225, 29, 72, 0.25);
-  border-color: #E11D48;
+.weather-alert-pill.safe {
+  background: rgba(52, 211, 153, 0.15);
+  border-color: rgba(52, 211, 153, 0.35);
+  color: #6EE7B7;
+}
+
+.weather-alert-pill.notice {
+  background: rgba(56, 189, 248, 0.15);
+  border-color: rgba(56, 189, 248, 0.35);
+  color: #7DD3FC;
+}
+
+.weather-alert-pill.warning {
+  background: rgba(251, 191, 36, 0.15);
+  border-color: rgba(251, 191, 36, 0.35);
+  color: #FCD34D;
+}
+
+.weather-alert-pill.danger {
+  background: rgba(251, 113, 133, 0.2);
+  border-color: rgba(251, 113, 133, 0.45);
   color: #FDA4AF;
+}
+
+.weather-alert-pill.danger-high {
+  background: rgba(225, 29, 72, 0.28);
+  border-color: #E11D48;
+  color: #FFE4E6;
 }
 
 .weather-sub-text {

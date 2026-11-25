@@ -254,19 +254,32 @@ const PlacesManager = {
 
     let heatStrokeAlert = "快適 / 低リスク";
     let message = "現在は涼しく過ごしやすい気温です。万が一の暑さに備えて周辺の避難所を把握しておきましょう。";
+    let recommendedEnv = "快適 (休憩)";
 
     if (currentTemp >= 35 || estWbgt >= 31) {
       heatStrokeAlert = "危険（原則運動中止）";
       message = "極めて危険な猛暑です。今すぐ最寄りのクーリングシェルターへ避難してください。";
+      recommendedEnv = "強冷房";
     } else if (currentTemp >= 31 || estWbgt >= 28) {
       heatStrokeAlert = "厳重警戒（外出要注意）";
       message = "「まだ大丈夫」と我慢せず、すぐ近くのクーリングシェルターで涼みましょう。";
+      recommendedEnv = "強冷房";
     } else if (currentTemp >= 28 || estWbgt >= 25) {
       heatStrokeAlert = "警戒（熱中症リスク）";
       message = "喉が渇く前に、近くの避難スポットで定期的に体を冷やしましょう。";
+      recommendedEnv = "冷房完備";
     } else if (currentTemp >= 24 || estWbgt >= 21) {
       heatStrokeAlert = "注意（水分補給）";
       message = "活動時はこまめに水分・塩分を補給し、無理のない休憩を。";
+      recommendedEnv = "微冷房・送風";
+    } else if (currentTemp >= 19) {
+      heatStrokeAlert = "快適 / 低リスク";
+      message = "過ごしやすい気候です。もしもの暑さに備えて近くの避難所を確認しておきましょう。";
+      recommendedEnv = "常温・休憩";
+    } else {
+      heatStrokeAlert = "快適 / 低リスク";
+      message = "現在は涼しく過ごしやすい気温です。散歩や外出に適したコンディションです。";
+      recommendedEnv = "快適 (休憩)";
     }
 
     return {
@@ -276,6 +289,7 @@ const PlacesManager = {
       heatStrokeAlert,
       wbgt: Math.max(estWbgt, 10),
       message,
+      recommendedEnv,
       isLive: false,
       lastUpdated: "季節推計値 (オフライン)"
     };
@@ -309,19 +323,32 @@ const PlacesManager = {
 
       let heatStrokeAlert = "快適 / 低リスク";
       let message = "現在は過ごしやすい気候です。もしもの暑さに備えて近くのクーリングシェルターを確認しておきましょう。";
+      let recommendedEnv = "快適 (休憩)";
 
       if (currentTemp >= 35 || estWbgt >= 31) {
         heatStrokeAlert = "危険（原則運動中止）";
         message = "極めて危険な猛暑です。今すぐ近くのクーリングシェルターへ避難してください。";
+        recommendedEnv = "強冷房";
       } else if (currentTemp >= 31 || estWbgt >= 28) {
         heatStrokeAlert = "厳重警戒（外出要注意）";
         message = "「まだ大丈夫」と我慢せず、すぐ近くのクーリングシェルターで涼みましょう。";
+        recommendedEnv = "強冷房";
       } else if (currentTemp >= 28 || estWbgt >= 25) {
         heatStrokeAlert = "警戒（熱中症リスク）";
         message = "喉が渇く前に、近くの避難スポットで定期的に体を冷やしましょう。";
+        recommendedEnv = "冷房完備";
       } else if (currentTemp >= 24 || estWbgt >= 21) {
         heatStrokeAlert = "注意（水分補給）";
         message = "活動時はこまめに水分・塩分を補給し、適度に冷房下で休憩してください。";
+        recommendedEnv = "微冷房・送風";
+      } else if (currentTemp >= 19) {
+        heatStrokeAlert = "快適 / 低リスク";
+        message = "過ごしやすい気候です。もしもの暑さに備えて近くの避難所を確認しておきましょう。";
+        recommendedEnv = "常温・休憩";
+      } else {
+        heatStrokeAlert = "快適 / 低リスク";
+        message = "現在は涼しく過ごしやすい気温です。散歩や外出に適したコンディションです。";
+        recommendedEnv = "快適 (休憩)";
       }
 
       this.weather = {
@@ -331,6 +358,7 @@ const PlacesManager = {
         heatStrokeAlert,
         wbgt: Math.max(estWbgt, 10),
         message,
+        recommendedEnv,
         isLive: true,
         lastUpdated: "気象オープンデータ (Live)"
       };
