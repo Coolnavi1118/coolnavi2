@@ -86,7 +86,7 @@ const LocationManager = {
       {
         enableHighAccuracy: true,
         timeout: 15000,
-        maximumAge: 3000
+        maximumAge: 1000
       }
     );
   },

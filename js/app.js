@@ -226,6 +226,9 @@ window.CoolNaviApp = {
       this.renderWeather(this.weatherData);
       this.renderAllViews();
 
+      // 移動中のリアルタイムGPS追跡を開始 (歩行時の距離・交差点ナビを自動更新)
+      this.startContinuousLocationTracking();
+
       if (showFeedback) this.showToast('現在地のクーリングシェルターを更新しました');
     } catch (error) {
       console.warn('現在地取得エラー:', error.message);
@@ -286,6 +289,31 @@ window.CoolNaviApp = {
       alertEl.className = badgeClass;
     }
     if (msgEl) msgEl.textContent = weather.message;
+  },
+
+  /**
+   * 歩行中のリアルタイムGPS追跡
+   * 移動に応じて残り距離・交差点ナビ・地図マーカーをリアルタイム自動更新
+   */
+  startContinuousLocationTracking() {
+    LocationManager.startWatch(
+      (newLocation) => {
+        this.currentLocation = newLocation;
+
+        // 地図タブ表示中なら現在地ピンを移動
+        if (this.currentTab === 'map') {
+          MapManager.updateCurrentLocation(newLocation, false);
+        }
+
+        // ARモード中ならAR案内に最新現在地を即座に反映 (残り距離・交差点指示を更新)
+        if (this.currentTab === 'ar') {
+          ARManager.updateLocation(newLocation);
+        }
+      },
+      (err) => {
+        console.warn('GPSリアルタイム追跡待機中:', err.message);
+      }
+    );
   },
 
   renderAllViews() {

@@ -233,7 +233,6 @@ const ARManager = {
         const step = stepState.currentStep;
         targetLat = step.location[0];
         targetLon = step.location[1];
-        targetDistance = stepState.distanceToNextStep;
         targetBearing = calculateBearing(
           this.currentLocation.latitude,
           this.currentLocation.longitude,
@@ -253,30 +252,67 @@ const ARManager = {
     let arrowMode = "straight";
     let isStraight = false;
 
-    // 道路ステップの曲がり角案内がある場合
-    const isStepNear = currentStepInfo && currentStepInfo.distanceToNextStep <= 50;
-    if (isStepNear && (turnAction.includes('right') || turnAction === 'sharp right' || turnAction === 'slight right')) {
-      mainInstruction = "右に曲がってください";
-      arrowMode = "right";
-    } else if (isStepNear && (turnAction.includes('left') || turnAction === 'sharp left' || turnAction === 'slight left')) {
-      mainInstruction = "左に曲がってください";
-      arrowMode = "left";
-    } else {
-      // 端末の向きと目的地方位の角度差に基づく判定
-      if (Math.abs(relativeAngle) <= 30) {
+    // 1. 目的地に到着したか判定 (15m以内)
+    if (finalDistance <= 15) {
+      mainInstruction = "目的地に到着しました";
+      arrowMode = "straight";
+      isStraight = true;
+    }
+    // 2. 道路ルートが存在する場合の交差点案内判定
+    else if (currentStepInfo && currentStepInfo.currentStep) {
+      const distToNextManeuver = currentStepInfo.distanceToNextStep;
+      const isTurningAction = turnAction.includes('right') || turnAction.includes('left') || turnAction === 'uturn';
+
+      // 曲がり角(交差点)の手前 35m 以内に近づいた場合 -> 実際に曲がる指示を出す
+      if (distToNextManeuver <= 35 && isTurningAction) {
+        if (turnAction.includes('right')) {
+          mainInstruction = "右に曲がってください";
+          arrowMode = "right";
+        } else if (turnAction.includes('left')) {
+          mainInstruction = "左に曲がってください";
+          arrowMode = "left";
+        } else if (turnAction === 'uturn') {
+          mainInstruction = "後ろを向いてください";
+          arrowMode = "back";
+        }
+      } else {
+        // まだ曲がり角まで距離がある、あるいは直進道路を進んでいる場合
+        // スマホの向きと道路進行方向(targetBearing)の角度差から判定
+        if (Math.abs(relativeAngle) <= 35) {
+          mainInstruction = "この道を直進してください";
+          arrowMode = "straight";
+          isStraight = true;
+          if (!this.wasStraight) {
+            SoundFX.playLockOn();
+            if (navigator.vibrate) navigator.vibrate(20);
+          }
+        } else if (relativeAngle > 35 && relativeAngle <= 125) {
+          mainInstruction = "右を向いてください";
+          arrowMode = "right";
+        } else if (relativeAngle < -35 && relativeAngle >= -125) {
+          mainInstruction = "左を向いてください";
+          arrowMode = "left";
+        } else {
+          mainInstruction = "後ろを向いてください";
+          arrowMode = "back";
+        }
+      }
+    }
+    // 3. 直線ルート等のフォールバック時
+    else {
+      if (Math.abs(relativeAngle) <= 35) {
         mainInstruction = "この道を直進してください";
         arrowMode = "straight";
         isStraight = true;
-        // 正面ロックオン時サウンド & 振動
         if (!this.wasStraight) {
           SoundFX.playLockOn();
           if (navigator.vibrate) navigator.vibrate(20);
         }
-      } else if (relativeAngle > 30 && relativeAngle <= 125) {
-        mainInstruction = "右に曲がってください";
+      } else if (relativeAngle > 35 && relativeAngle <= 125) {
+        mainInstruction = "右を向いてください";
         arrowMode = "right";
-      } else if (relativeAngle < -30 && relativeAngle >= -125) {
-        mainInstruction = "左に曲がってください";
+      } else if (relativeAngle < -35 && relativeAngle >= -125) {
+        mainInstruction = "左を向いてください";
         arrowMode = "left";
       } else {
         mainInstruction = "後ろを向いてください";
@@ -284,17 +320,13 @@ const ARManager = {
       }
     }
 
-    if (finalDistance <= 20) {
-      mainInstruction = "目的地に到着しました";
-    }
-
     this.wasStraight = isStraight;
 
-    // 距離の数値と単位の分離 (例: "120", "m")
-    let distNum = Math.round(targetDistance);
+    // 画面に表示する残り距離 (目的地までの実際の残り距離をリアルタイム表示)
+    let distNum = Math.round(finalDistance);
     let distUnit = "m";
-    if (targetDistance >= 1000) {
-      distNum = (targetDistance / 1000).toFixed(1);
+    if (finalDistance >= 1000) {
+      distNum = (finalDistance / 1000).toFixed(1);
       distUnit = "km";
     }
 

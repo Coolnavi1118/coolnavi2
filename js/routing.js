@@ -28,8 +28,14 @@ const RoutingManager = {
     // OSRM 公開歩行者ルーティングAPI (無料・APIキー不要)
     const url = `https://router.project-osrm.org/route/v1/foot/${startLon},${startLat};${endLon},${endLat}?overview=full&geometries=geojson&steps=true`;
 
+    // Safari 互換性を完全保証する AbortController (7秒タイムアウト)
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 7000);
+
     try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(6000) });
+      const response = await fetch(url, { signal: controller.signal });
+      clearTimeout(timeoutId);
+
       if (!response.ok) {
         throw new Error(`Routing API HTTP Error: ${response.status}`);
       }
@@ -47,7 +53,7 @@ const RoutingManager = {
       const steps = this.parseSteps(rawSteps, endLat, endLon);
 
       this.currentRoute = {
-        distance: routeData.distance, // メートル
+        distance: Math.round(routeData.distance), // メートル
         duration: routeData.duration, // 秒
         walkingMinutes: Math.max(1, Math.ceil(routeData.distance / 80)),
         coordinates,
@@ -58,6 +64,7 @@ const RoutingManager = {
 
       return this.currentRoute;
     } catch (err) {
+      clearTimeout(timeoutId);
       console.warn("OSRM歩行者ルーティング失敗。直線フォールバックを使用します:", err.message);
       return this.generateFallbackRoute(startLat, startLon, endLat, endLon);
     }
@@ -133,39 +140,44 @@ const RoutingManager = {
       return null;
     }
 
-    // 次のステップの目標地点までの距離を測定
-    const currentStep = this.currentRoute.steps[this.activeStepIndex];
-    if (!currentStep) return null;
+    const steps = this.currentRoute.steps;
 
-    const distToStep = calculateDistance(
-      currentLocation.latitude,
-      currentLocation.longitude,
-      currentStep.location[0],
-      currentStep.location[1]
-    );
-
-    // ウェイポイントの15m以内に近づいたら次のステップへ自動移行
-    if (distToStep < 15 && this.activeStepIndex < this.currentRoute.steps.length - 1) {
-      this.activeStepIndex++;
+    // 出発ステップ(0)の場合、向かうべき目標交差点はステップ(1)へ即時進める
+    if (this.activeStepIndex === 0 && steps.length > 1) {
+      this.activeStepIndex = 1;
     }
 
-    const nextStep = this.currentRoute.steps[this.activeStepIndex];
-    const distToNext = calculateDistance(
+    let targetStep = steps[this.activeStepIndex];
+    if (!targetStep) return null;
+
+    let distToStep = calculateDistance(
       currentLocation.latitude,
       currentLocation.longitude,
-      nextStep.location[0],
-      nextStep.location[1]
+      targetStep.location[0],
+      targetStep.location[1]
     );
+
+    // 交差点の12m以内に到達したら次のステップへ自動移行 (交差点を通過したと判定)
+    while (distToStep < 12 && this.activeStepIndex < steps.length - 1) {
+      this.activeStepIndex++;
+      targetStep = steps[this.activeStepIndex];
+      distToStep = calculateDistance(
+        currentLocation.latitude,
+        currentLocation.longitude,
+        targetStep.location[0],
+        targetStep.location[1]
+      );
+    }
 
     return {
       stepIndex: this.activeStepIndex,
-      totalSteps: this.currentRoute.steps.length,
-      currentStep: nextStep,
-      distanceToNextStep: distToNext,
-      formattedDistanceToNextStep: formatDistance(distToNext),
+      totalSteps: steps.length,
+      currentStep: targetStep,
+      distanceToNextStep: Math.round(distToStep),
+      formattedDistanceToNextStep: formatDistance(distToStep),
       totalRouteDistance: this.currentRoute.distance,
       walkingMinutes: this.currentRoute.walkingMinutes,
-      isArrival: this.activeStepIndex >= this.currentRoute.steps.length - 1
+      isArrival: this.activeStepIndex >= steps.length - 1
     };
   },
 
