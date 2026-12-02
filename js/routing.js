@@ -11,7 +11,7 @@ const RoutingManager = {
    * 2地点間の歩行者ルートをOSRMオープンAPIから取得
    */
   async getWalkingRoute(startLat, startLon, endLat, endLon) {
-    const url = `https://router.project-osrm.org/route/v1/foot/${startLon},${startLat};${endLon},${endLat}?overview=full&geometries=geojson&steps=true`;
+    const url = `https://routing.openstreetmap.de/routed-foot/route/v1/foot/${startLon},${startLat};${endLon},${endLat}?overview=full&geometries=geojson&steps=true`;
 
     // Safari 互換性を完全保証する AbortController (7秒タイムアウト)
     const controller = new AbortController();

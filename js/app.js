@@ -50,6 +50,12 @@ window.CoolNaviApp = {
     return `<span class="tag-pill-glow unknown">${icon} ${name}: 不明</span>`;
   },
 
+  formatOpenBadge(isOpenNow) {
+    if (isOpenNow === true) return '<span class="crowd-status crowd-low">🟢 営業中</span>';
+    if (isOpenNow === false) return '<span class="crowd-status crowd-high">🔴 営業時間外</span>';
+    return '<span class="crowd-status">⚪ 営業時間: 不明</span>';
+  },
+
   formatCrowdBadge(crowdLevel) {
     if (crowdLevel === 'low') return '<span class="crowd-status crowd-low">🟢 空きあり(報告)</span>';
     if (crowdLevel === 'medium') return '<span class="crowd-status crowd-medium">🟡 適度(報告)</span>';
@@ -631,6 +637,7 @@ window.CoolNaviApp = {
           ${this.formatEquipmentPill('❄️', '冷房', topPlace.airConditioner)}
           ${this.formatEquipmentPill('💧', '給水', topPlace.waterDispenser)}
           ${this.formatEquipmentPill('🪑', '座席', topPlace.seat)}
+          ${this.formatOpenBadge(topPlace.isOpenNow)}
           ${this.formatCrowdBadge(topPlace.crowdLevel)}
         </div>
 
@@ -725,6 +732,7 @@ window.CoolNaviApp = {
           <div class="place-metrics-bar">
             <span class="metric-dist">🚶 <strong>約${evalData.walkingMinutes}分</strong> (${evalData.formattedDistance})</span>
             <span class="metric-capacity">定員: ${capText}</span>
+            ${this.formatOpenBadge(place.isOpenNow)}
             ${this.formatCrowdBadge(place.crowdLevel)}
           </div>
 
@@ -977,7 +985,7 @@ window.CoolNaviApp = {
         <table class="detail-table-clean">
           <tr><th>施設種別</th><td>${this.escapeHtml(place.facilityType || '不明')}</td></tr>
           <tr><th>所在地</th><td id="detail-address-cell">${initialAddressText}</td></tr>
-          <tr><th>営業時間</th><td>${this.escapeHtml(hoursText)}</td></tr>
+          <tr><th>営業時間</th><td>${this.escapeHtml(hoursText)}<br>${this.formatOpenBadge(OpeningHours.isOpenNow(place.openingHours))}</td></tr>
           <tr><th>受入定員</th><td>${capText}</td></tr>
         </table>
         ${place.description ? `<p class="detail-desc-box">${this.escapeHtml(place.description)}</p>` : ''}

@@ -1,9 +1,11 @@
 /**
  * places.js - 現在地連動リアルタイムオープンデータ検索
  *
- * - 実在しない施設の自動生成は一切行いません
- * - 取得できた実際のOSMタグ情報のみを使用し、未記載項目は null (不明) として扱います
- * - 気象取得失敗時は推計値を現在気温として偽装表示せず、明確にエラー状態を返します
+ * - Overpass API (複数ミラーを時間差で並列問い合わせ) で周辺施設を取得
+ * - Overpass全滅時は OSM Core API (map.json)、それも不可・0件時は Photon OSM検索 に切替
+ * - どの経路でも架空施設は一切生成しません
+ * - 逆ジオコーディングには Photon /reverse + 国土地理院 API を使用
+ * - 未記載項目は null (不明) として扱い、固定値での穴埋めは行いません
  */
 
 const PlacesManager = {
@@ -15,18 +17,12 @@ const PlacesManager = {
   lastSearchRadius: 2000,
   LOCAL_STORAGE_REPORTS_KEY: 'coolnavi_user_reports',
 
-  /**
-   * OSMタグから厳密に真偽値(または不明=null)を判定
-   */
   parseBooleanTag(val) {
     if (val === 'yes' || val === 'true' || val === true) return true;
     if (val === 'no' || val === 'false' || val === false) return false;
     return null;
   },
 
-  /**
-   * OSMタグから日本語住所を組み立て（情報がない場合は null）
-   */
   buildOsmAddress(tags) {
     if (!tags) return null;
     if (tags['addr:full'] && tags['addr:full'].trim()) {
@@ -48,65 +44,434 @@ const PlacesManager = {
     if (parts.length === 0) return null;
 
     let joined = parts.join('');
-    // 末尾がハイフンで終わっていたら除去
     if (joined.endsWith('-')) joined = joined.slice(0, -1);
     return joined.trim() || null;
   },
 
+  buildPhotonAddress(props) {
+    if (!props) return null;
+    const parts = [
+      props.city,
+      props.district,
+      props.locality,
+      props.street && props.street !== props.name ? props.street : null,
+      props.housenumber
+    ].filter(Boolean);
+
+    // 重複パーツの簡易除去
+    const unique = [];
+    for (const p of parts) {
+      if (!unique.includes(p)) unique.push(p);
+    }
+    return unique.length > 0 ? unique.join('') : null;
+  },
+
+  async fetchJsonWithTimeout(url, options = {}, timeoutMs = 10000) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetch(url, { ...options, signal: controller.signal });
+      clearTimeout(timeoutId);
+      if (!response.ok) {
+        const err = new Error(`HTTP ${response.status}`);
+        err.status = response.status;
+        throw err;
+      }
+      return await response.json();
+    } catch (e) {
+      clearTimeout(timeoutId);
+      throw e;
+    }
+  },
+
   /**
-   * Nominatim 逆ジオコーディングで施設座標から住所を補完 (詳細表示時などにオンデマンド実行)
+   * 逆ジオコーディング (Photon + 国土地理院) で施設座標から実住所を補完
    */
   async resolveAddress(place) {
     if (!place || place.address || place._addressLookupAttempted) {
       return place ? place.address : null;
     }
-
     place._addressLookupAttempted = true;
-    const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${place.latitude}&lon=${place.longitude}&zoom=18&addressdetails=1&accept-language=ja`;
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 5000);
-
+    // 1. Photon reverse API (CORS *, OSM住所情報)
     try {
-      const res = await fetch(url, {
-        signal: controller.signal,
-        headers: { 'Accept': 'application/json' }
-      });
-      clearTimeout(timeoutId);
-      if (!res.ok) return null;
-
-      const data = await res.json();
-      if (data && data.address) {
-        const a = data.address;
-        const composed = [
-          a.province || a.state,
-          a.city || a.town || a.village,
-          a.city_district || a.ward || a.suburb,
-          a.quarter || a.neighbourhood,
-          a.road,
-          a.house_number
-        ].filter(Boolean).join('');
-
-        if (composed) {
-          place.address = composed;
-          place.addressSource = 'reverse_geocode';
+      const data = await this.fetchJsonWithTimeout(
+        `https://photon.komoot.io/reverse?lat=${place.latitude}&lon=${place.longitude}&limit=1`,
+        {},
+        5000
+      );
+      if (data && Array.isArray(data.features) && data.features[0]) {
+        const addr = this.buildPhotonAddress(data.features[0].properties);
+        if (addr) {
+          place.address = addr;
+          place.addressSource = 'photon_reverse';
           return place.address;
         }
       }
-      if (data && data.display_name) {
-        place.address = data.display_name;
-        place.addressSource = 'reverse_geocode';
+    } catch (e) {
+      console.warn('Photon逆ジオコーディング失敗:', e.message);
+    }
+
+    // 2. 国土地理院 逆ジオコーディング (日本国内・CORS *)
+    try {
+      const gsi = await this.fetchJsonWithTimeout(
+        `https://mreversegeocoder.gsi.go.jp/reverse-geocoder/LonLatToAddress?lat=${place.latitude}&lon=${place.longitude}`,
+        {},
+        5000
+      );
+      if (gsi && gsi.results && gsi.results.lv01Nm) {
+        place.address = gsi.results.lv01Nm;
+        place.addressSource = 'gsi_reverse';
         return place.address;
       }
-      return null;
     } catch (e) {
-      clearTimeout(timeoutId);
-      return null;
+      console.warn('GSI逆ジオコーディング失敗:', e.message);
     }
+
+    return null;
+  },
+
+  isTargetFacilityTags(tags) {
+    if (!tags) return false;
+    const rawName = (tags['name:ja'] || tags.name || tags['name:en'] || '').trim();
+    if (!rawName) return false;
+
+    const amenity = tags.amenity || '';
+    const emergency = tags.emergency || '';
+    const shop = tags.shop || '';
+    const tourism = tags.tourism || '';
+
+    return (
+      emergency === 'designated_cooling_shelter' ||
+      emergency === 'shelter' ||
+      tags.cooling_shelter === 'yes' ||
+      amenity === 'library' ||
+      amenity === 'community_centre' ||
+      amenity === 'townhall' ||
+      amenity === 'cafe' ||
+      amenity === 'public_building' ||
+      amenity === 'social_facility' ||
+      amenity === 'arts_centre' ||
+      tourism === 'museum' ||
+      shop === 'mall' ||
+      shop === 'department_store'
+    );
+  },
+
+  mapOsmElementToPlace(el, pLat, pLon, userLat, userLon) {
+    const tags = el.tags || {};
+    const name = (tags['name:ja'] || tags.name || tags['name:en']).trim();
+    const amenity = tags.amenity || '';
+    const emergency = tags.emergency || '';
+    const shop = tags.shop || '';
+    const tourism = tags.tourism || '';
+
+    const isDesignatedCooling = emergency === 'designated_cooling_shelter' || tags.cooling_shelter === 'yes';
+    const isShelter = isDesignatedCooling || emergency === 'shelter';
+
+    let facilityType = '公共・商業施設';
+    if (isDesignatedCooling) facilityType = '指定暑熱避難施設';
+    else if (emergency === 'shelter') facilityType = '避難施設';
+    else if (amenity === 'library') facilityType = '図書館';
+    else if (amenity === 'community_centre') facilityType = 'コミュニティセンター';
+    else if (amenity === 'townhall') facilityType = '市役所・区役所等';
+    else if (amenity === 'cafe') facilityType = 'カフェ・飲食店';
+    else if (amenity === 'arts_centre' || tourism === 'museum') facilityType = '文化・展示施設';
+    else if (shop === 'mall' || shop === 'department_store') facilityType = '商業施設';
+    else if (amenity === 'public_building' || amenity === 'social_facility') facilityType = '公共施設';
+
+    const designatedAuthority = isDesignatedCooling
+      ? (tags.operator || '指定クーリングシェルター')
+      : isShelter
+      ? (tags.operator || '避難場所')
+      : (tags.operator || null);
+
+    const address = this.buildOsmAddress(tags);
+    const openingHours = (tags.opening_hours && tags.opening_hours.trim()) ? tags.opening_hours.trim() : null;
+
+    let capacity = null;
+    if (tags.capacity !== undefined && tags.capacity !== null) {
+      const parsedCap = Number(tags.capacity);
+      if (!isNaN(parsedCap) && parsedCap > 0) capacity = parsedCap;
+    }
+
+    const airConditioner = this.parseBooleanTag(tags.air_conditioning);
+
+    let seat = this.parseBooleanTag(tags.indoor_seating);
+    if (seat === null) seat = this.parseBooleanTag(tags.seating);
+    if (seat === null) seat = this.parseBooleanTag(tags.bench);
+
+    const toilet = this.parseBooleanTag(tags.toilets);
+    const waterDispenser = this.parseBooleanTag(tags.drinking_water);
+    const indoor = this.parseBooleanTag(tags.indoor);
+
+    const dist = calculateDistance(userLat, userLon, pLat, pLon);
+
+    return {
+      id: `real_${el.type || 'node'}_${el.id}`,
+      name,
+      facilityType,
+      coolingShelter: isDesignatedCooling ? true : null,
+      designatedAuthority,
+      latitude: pLat,
+      longitude: pLon,
+      address,
+      addressSource: address ? 'osm_tags' : null,
+      openingHours,
+      capacity,
+      airConditioner,
+      seat,
+      toilet,
+      indoor,
+      waterDispenser,
+      crowdLevel: null,
+      distance: dist,
+      lastUpdated: 'OpenStreetMap (実データ)',
+      description: tags.description || null
+    };
   },
 
   /**
-   * 現在地の緯度経度から周辺の避難所・公共施設をリアルタイム取得
+   * 半径(m)から bbox の緯度・経度幅(度)を算出 (経度は緯度で補正)
+   */
+  radiusToDeltas(lat, radius) {
+    const dLat = radius / 111320;
+    const dLon = radius / (111320 * Math.max(0.2, Math.cos(lat * Math.PI / 180)));
+    return { dLat, dLon };
+  },
+
+  /**
+   * OSM要素(node / center付きway・relation)を Place 配列へ変換
+   */
+  elementsToPlaces(elements, userLat, userLon, radius) {
+    const places = [];
+    const seen = new Set();
+    for (const el of elements) {
+      if (!this.isTargetFacilityTags(el.tags)) continue;
+
+      let pLat = null;
+      let pLon = null;
+      if (typeof el.lat === 'number' && typeof el.lon === 'number') {
+        pLat = el.lat;
+        pLon = el.lon;
+      } else if (el.center && typeof el.center.lat === 'number' && typeof el.center.lon === 'number') {
+        pLat = el.center.lat;
+        pLon = el.center.lon;
+      }
+      if (pLat === null || pLon === null) continue;
+
+      const key = `${el.type}_${el.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      const place = this.mapOsmElementToPlace(el, pLat, pLon, userLat, userLon);
+      if (place.distance <= radius) places.push(place);
+    }
+    return places;
+  },
+
+  /**
+   * 時間差ずらしで複数URLに同じ問い合わせを投げ、最初に成功した結果を採用
+   * (遅いミラー・落ちているミラーに全体が引きずられないようにする)
+   */
+  async hedgedRequest(urls, buildRequest, staggerMs = 1200, timeoutMs = 14000) {
+    return new Promise((resolve, reject) => {
+      const controllers = [];
+      const timers = [];
+      let pending = urls.length;
+      let finished = false;
+      let lastErr = null;
+
+      const finish = (fn, value) => {
+        if (finished) return;
+        finished = true;
+        timers.forEach(clearTimeout);
+        controllers.forEach(c => c.abort());
+        fn(value);
+      };
+      const onFail = (err) => {
+        lastErr = err;
+        console.warn('施設検索ミラー失敗:', err && err.message);
+        pending -= 1;
+        if (pending === 0) finish(reject, lastErr || new Error('施設検索APIへ接続できませんでした'));
+      };
+
+      urls.forEach((url, i) => {
+        timers.push(setTimeout(async () => {
+          if (finished) return;
+          const controller = new AbortController();
+          controllers.push(controller);
+          const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+          timers.push(timeoutId);
+          try {
+            const { init } = buildRequest(url);
+            const res = await fetch(url, { ...init, signal: controller.signal });
+            if (!res.ok) {
+              const e = new Error(`HTTP ${res.status}`);
+              e.status = res.status;
+              throw e;
+            }
+            const data = await res.json();
+            if (!data || !Array.isArray(data.elements)) throw new Error('応答形式が不正です');
+            finish(resolve, data);
+          } catch (e) {
+            if (!finished) onFail(e);
+          }
+        }, i * staggerMs));
+      });
+    });
+  },
+
+  /**
+   * 方式1: Overpass API (複数ミラー)。around で正確に半径指定
+   */
+  async fetchFromOverpass(lat, lon, radius) {
+    const around = `(around:${Math.round(radius)},${lat.toFixed(6)},${lon.toFixed(6)})`;
+    const query = `[out:json][timeout:15];
+(
+  nwr${around}["emergency"="designated_cooling_shelter"];
+  nwr${around}["cooling_shelter"="yes"];
+  nwr${around}["emergency"="shelter"]["name"];
+  nwr${around}["amenity"="library"];
+  nwr${around}["amenity"="community_centre"];
+  nwr${around}["amenity"="townhall"];
+  nwr${around}["amenity"="cafe"]["name"];
+  nwr${around}["amenity"="arts_centre"];
+  nwr${around}["tourism"="museum"];
+  nwr${around}["shop"="mall"];
+  nwr${around}["shop"="department_store"];
+);
+out center tags 300;`;
+
+    const mirrors = [
+      'https://overpass-api.de/api/interpreter',
+      'https://overpass.private.coffee/api/interpreter',
+      'https://overpass.kumi.systems/api/interpreter'
+    ];
+
+    const data = await this.hedgedRequest(mirrors, () => ({
+      init: {
+        method: 'POST',
+        // form-urlencoded は CORS の単純リクエストなのでプリフライト不要
+        body: new URLSearchParams({ data: query })
+      }
+    }));
+
+    return this.elementsToPlaces(data.elements, lat, lon, radius);
+  },
+
+  /**
+   * 方式2: OpenStreetMap Core API v0.6 (/api/0.6/map.json)。Overpass全滅時の代替
+   * 都市部ではノード数上限(50,000)で HTTP 400 になるため、呼び出し側で範囲を縮めて再試行する
+   */
+  async fetchFromOsmCore(lat, lon, radius) {
+    const { dLat, dLon } = this.radiusToDeltas(lat, radius);
+    const bbox = [
+      (lon - dLon).toFixed(6), (lat - dLat).toFixed(6),
+      (lon + dLon).toFixed(6), (lat + dLat).toFixed(6)
+    ].join(',');
+    const data = await this.fetchJsonWithTimeout(
+      `https://api.openstreetmap.org/api/0.6/map.json?bbox=${bbox}`, {}, 10000
+    );
+    const elements = (data && Array.isArray(data.elements)) ? data.elements : [];
+
+    // way の中心は構成ノードの平均で求める
+    const nodeCoords = new Map();
+    for (const el of elements) {
+      if (el.type === 'node' && typeof el.lat === 'number' && typeof el.lon === 'number') {
+        nodeCoords.set(el.id, { lat: el.lat, lon: el.lon });
+      }
+    }
+    for (const el of elements) {
+      if (el.type === 'way' && Array.isArray(el.nodes) && el.nodes.length > 0) {
+        let sLat = 0, sLon = 0, n = 0;
+        for (const nid of el.nodes) {
+          const c = nodeCoords.get(nid);
+          if (c) { sLat += c.lat; sLon += c.lon; n++; }
+        }
+        if (n > 0) el.center = { lat: sLat / n, lon: sLon / n };
+      }
+    }
+    return this.elementsToPlaces(elements, lat, lon, radius);
+  },
+
+  /**
+   * 方式2: Photon OSM検索API (Overpass/OSMコアで0件または規制時の高速フォールバック)
+   */
+  async fetchFromPhoton(lat, lon, radius) {
+    const queries = [
+      { q: '図書館', type: '図書館' },
+      { q: '公民館', type: '公民館・地域施設' },
+      { q: 'コミュニティセンター', type: 'コミュニティセンター' },
+      { q: '区役所', type: '市役所・区役所等' },
+      { q: 'カフェ', type: 'カフェ・飲食店' }
+    ];
+
+    const results = await Promise.allSettled(
+      queries.map(async item => {
+        const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(item.q)}&lat=${lat}&lon=${lon}&limit=15&location_bias_scale=0.1`;
+        const data = await this.fetchJsonWithTimeout(url, {}, 7000);
+        const features = (data && Array.isArray(data.features)) ? data.features : [];
+        return features.map(f => ({ feature: f, defaultType: item.type }));
+      })
+    );
+
+    const seenIds = new Set();
+    const places = [];
+    let anySuccess = false;
+
+    for (const res of results) {
+      if (res.status !== 'fulfilled') continue;
+      anySuccess = true;
+      for (const { feature, defaultType } of res.value) {
+        const props = feature.properties || {};
+        const coords = feature.geometry && feature.geometry.coordinates;
+        if (!props.name || !Array.isArray(coords) || coords.length < 2) continue;
+
+        const pLon = coords[0];
+        const pLat = coords[1];
+        const dist = calculateDistance(lat, lon, pLat, pLon);
+        if (dist > radius) continue;
+
+        const uid = `photon_${props.osm_type || 'N'}_${props.osm_id || `${pLat.toFixed(5)}_${pLon.toFixed(5)}`}`;
+        if (seenIds.has(uid)) continue;
+        seenIds.add(uid);
+
+        const address = this.buildPhotonAddress(props);
+
+        places.push({
+          id: uid,
+          name: props.name,
+          facilityType: defaultType,
+          coolingShelter: null,
+          designatedAuthority: null,
+          latitude: pLat,
+          longitude: pLon,
+          address,
+          addressSource: address ? 'photon' : null,
+          openingHours: null,
+          capacity: null,
+          airConditioner: null,
+          seat: null,
+          toilet: null,
+          indoor: null,
+          waterDispenser: null,
+          crowdLevel: null,
+          distance: dist,
+          lastUpdated: 'OpenStreetMap / Photon (実データ)',
+          description: null
+        });
+      }
+    }
+
+    if (!anySuccess) {
+      throw new Error('施設検索APIへ接続できませんでした');
+    }
+    return places;
+  },
+
+  /**
+   * 現在地の緯度経度から周辺の施設をリアルタイム取得
    */
   async fetchPlacesByLocation(lat, lon, radius = 2000) {
     this.isLoading = true;
@@ -114,174 +479,94 @@ const PlacesManager = {
     this.fetchError = null;
     this.lastSearchRadius = radius;
 
-    const overpassQuery = `
-      [out:json][timeout:10];
-      (
-        node["emergency"="designated_cooling_shelter"](around:${radius},${lat},${lon});
-        node["emergency"="shelter"](around:${radius},${lat},${lon});
-        node["cooling_shelter"="yes"](around:${radius},${lat},${lon});
-        node["amenity"="library"](around:${radius},${lat},${lon});
-        node["amenity"="community_centre"](around:${radius},${lat},${lon});
-        node["amenity"="townhall"](around:${radius},${lat},${lon});
-        node["amenity"="cafe"](around:${radius},${lat},${lon});
-        way["emergency"="designated_cooling_shelter"](around:${radius},${lat},${lon});
-        way["amenity"="library"](around:${radius},${lat},${lon});
-        way["amenity"="community_centre"](around:${radius},${lat},${lon});
-        way["amenity"="townhall"](around:${radius},${lat},${lon});
-      );
-      out center 25;
-    `;
+    let collected = [];
+    let sourceSucceeded = false;
+    let lastError = null;
+    const failures = [];
+    const describe = (e) => (e && e.name === 'AbortError') ? 'タイムアウト' : (e && e.message) || '不明なエラー';
 
-    const url = `https://overpass-api.de/api/interpreter?data=${encodeURIComponent(overpassQuery)}`;
-
-    // Safari 互換性を保証する AbortController
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 10000);
-
+    // 1. Overpass API (複数ミラー)
     try {
-      const response = await fetch(url, { signal: controller.signal });
-      clearTimeout(timeoutId);
-
-      if (!response.ok) {
-        throw new Error(`Overpass API 応答エラー (HTTP ${response.status})`);
-      }
-
-      const data = await response.json();
-      const elements = (data && Array.isArray(data.elements)) ? data.elements : [];
-
-      const realPlaces = elements
-        .filter(el => {
-          const tags = el.tags || {};
-          const rawName = (tags['name:ja'] || tags.name || tags['name:en'] || '').trim();
-          const pLat = el.lat || (el.center && el.center.lat);
-          const pLon = el.lon || (el.center && el.center.lon);
-          return Boolean(rawName && pLat && pLon);
-        })
-        .map((el, index) => {
-          const tags = el.tags || {};
-          const name = (tags['name:ja'] || tags.name || tags['name:en']).trim();
-          const amenity = tags.amenity || '';
-          const emergency = tags.emergency || '';
-
-          const pLat = el.lat || (el.center && el.center.lat);
-          const pLon = el.lon || (el.center && el.center.lon);
-
-          const isDesignatedCooling = emergency === 'designated_cooling_shelter' || tags.cooling_shelter === 'yes';
-          const isShelter = isDesignatedCooling || emergency === 'shelter';
-          const isLibrary = amenity === 'library';
-          const isCommunity = amenity === 'community_centre';
-          const isTownhall = amenity === 'townhall';
-          const isCafe = amenity === 'cafe';
-
-          const facilityType = isDesignatedCooling
-            ? '指定暑熱避難施設'
-            : emergency === 'shelter'
-            ? '避難施設'
-            : isLibrary
-            ? '図書館'
-            : isCommunity
-            ? 'コミュニティセンター'
-            : isTownhall
-            ? '市役所・区役所等'
-            : isCafe
-            ? 'カフェ・飲食店'
-            : '公共施設';
-
-          const designatedAuthority = isDesignatedCooling
-            ? (tags.operator || '指定クーリングシェルター')
-            : isShelter
-            ? (tags.operator || '避難場所')
-            : (tags.operator || null);
-
-          const address = this.buildOsmAddress(tags);
-          const openingHours = (tags.opening_hours && tags.opening_hours.trim()) ? tags.opening_hours.trim() : null;
-
-          let capacity = null;
-          if (tags.capacity !== undefined && tags.capacity !== null) {
-            const parsedCap = Number(tags.capacity);
-            if (!isNaN(parsedCap) && parsedCap > 0) capacity = parsedCap;
-          }
-
-          const airConditioner = this.parseBooleanTag(tags.air_conditioning);
-
-          let seat = this.parseBooleanTag(tags.indoor_seating);
-          if (seat === null) seat = this.parseBooleanTag(tags.seating);
-          if (seat === null) seat = this.parseBooleanTag(tags.bench);
-
-          const toilet = this.parseBooleanTag(tags.toilets);
-          const waterDispenser = this.parseBooleanTag(tags.drinking_water);
-          const indoor = this.parseBooleanTag(tags.indoor);
-
-          const dist = calculateDistance(lat, lon, pLat, pLon);
-
-          return {
-            id: `real_${el.type || 'node'}_${el.id || index}`,
-            name,
-            facilityType,
-            coolingShelter: isDesignatedCooling ? true : null,
-            designatedAuthority,
-            latitude: pLat,
-            longitude: pLon,
-            address,
-            addressSource: address ? 'osm_tags' : null,
-            openingHours,
-            capacity,
-            airConditioner,
-            seat,
-            toilet,
-            indoor,
-            waterDispenser,
-            crowdLevel: null, // 実ユーザー報告がある場合のみ getEvaluatedPlaces で設定
-            distance: dist,
-            lastUpdated: 'OpenStreetMap (実データ)',
-            description: tags.description || null
-          };
-        });
-
-      if (realPlaces.length === 0) {
-        this.places = [];
-        this.fetchStatus = 'empty';
-        this.fetchError = null;
-        this.isLoading = false;
-        return this.places;
-      }
-
-      realPlaces.sort((a, b) => a.distance - b.distance);
-      this.places = realPlaces;
-      this.fetchStatus = 'success';
-      this.fetchError = null;
-      this.isLoading = false;
-      return this.places;
+      collected = await this.fetchFromOverpass(lat, lon, radius);
+      sourceSucceeded = true;
     } catch (err) {
-      clearTimeout(timeoutId);
-      console.warn('周辺施設検索失敗:', err.message);
+      lastError = err;
+      failures.push('Overpass: ' + describe(err));
+      console.warn('Overpass取得失敗:', err.message);
+    }
+
+    // 2. Overpass全滅時は OSM Core API (400=過密エリアは範囲を縮めて再試行)
+    if (!sourceSucceeded) {
+      for (const r of [Math.min(radius, 1500), 800]) {
+        try {
+          collected = await this.fetchFromOsmCore(lat, lon, r);
+          sourceSucceeded = true;
+          lastError = null;
+          break;
+        } catch (err) {
+          lastError = err;
+          failures.push('OSM本体: ' + describe(err));
+          if (err.status !== 400) break;
+        }
+      }
+    }
+
+    // 3. 取得失敗または0件のときは Photon で補完 (実在施設のみ)
+    if (!sourceSucceeded || collected.length === 0) {
+      try {
+        const photonPlaces = await this.fetchFromPhoton(lat, lon, radius);
+        const existingKeys = new Set(collected.map(p => `${p.name}_${p.latitude.toFixed(4)}`));
+        for (const pp of photonPlaces) {
+          const key = `${pp.name}_${pp.latitude.toFixed(4)}`;
+          if (!existingKeys.has(key)) {
+            collected.push(pp);
+            existingKeys.add(key);
+          }
+        }
+        sourceSucceeded = true;
+        lastError = null;
+      } catch (photonErr) {
+        failures.push('Photon: ' + describe(photonErr));
+        if (!lastError) lastError = photonErr;
+      }
+    }
+
+    if (!sourceSucceeded && lastError) {
+      console.warn('周辺施設検索失敗:', lastError.message);
       this.places = [];
       this.fetchStatus = 'error';
-      this.fetchError = err.name === 'AbortError'
-        ? '施設検索がタイムアウトしました'
-        : err.message;
+      this.fetchError = '施設データを取得できませんでした [' + failures.join(' / ') + ']。通信状況をご確認のうえ再試行してください。';
       this.isLoading = false;
       return this.places;
     }
+
+    // 指定半径以内でフィルタ・距離昇順ソート
+    collected = collected.filter(p => p.distance <= radius);
+
+    if (collected.length === 0) {
+      this.places = [];
+      this.fetchStatus = 'empty';
+      this.fetchError = null;
+      this.isLoading = false;
+      return this.places;
+    }
+
+    collected.sort((a, b) => a.distance - b.distance);
+    this.places = collected.slice(0, 30);
+    this.fetchStatus = 'success';
+    this.fetchError = null;
+    this.isLoading = false;
+    return this.places;
   },
 
   /**
    * リアルタイム気象データを取得
-   * 失敗時は推計値で穴埋めせず、明確にエラー状態を返す
    */
   async fetchLiveWeather(lat, lon) {
     const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,weather_code&daily=temperature_2m_max&timezone=auto`;
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 8000);
-
     try {
-      const response = await fetch(url, { signal: controller.signal });
-      clearTimeout(timeoutId);
-
-      if (!response.ok) throw new Error(`気象API応答エラー (HTTP ${response.status})`);
-
-      const data = await response.json();
+      const data = await this.fetchJsonWithTimeout(url, {}, 8000);
       if (!data || !data.current || typeof data.current.temperature_2m !== 'number') {
         throw new Error('気象データの形式が不正です');
       }
@@ -292,7 +577,6 @@ const PlacesManager = {
       const hasMaxTemp = data.daily && Array.isArray(data.daily.temperature_2m_max) && typeof data.daily.temperature_2m_max[0] === 'number';
       const maxTemp = hasMaxTemp ? Math.round(data.daily.temperature_2m_max[0]) : null;
 
-      // 気温と湿度から簡易計算する参考WBGT（環境省公式WBGTではないため明示する）
       const estWbgt = humidity !== null
         ? Math.round(0.735 * currentTemp + 0.0374 * humidity + (0.00292 * currentTemp * humidity) - 4)
         : null;
@@ -343,7 +627,6 @@ const PlacesManager = {
       };
       return this.weather;
     } catch (err) {
-      clearTimeout(timeoutId);
       console.warn('リアルタイム気象API取得失敗:', err.message);
       this.weather = {
         isError: true,
@@ -374,7 +657,7 @@ const PlacesManager = {
     const list = this.places.map(place => {
       const evalData = calculateRecommendationScore(place, currentLocation);
       const reports = this.getReportsForPlace(place.id);
-      let effectiveCrowd = null; // 報告がなければ「不明」
+      let effectiveCrowd = null;
 
       if (reports.length > 0) {
         const latestType = reports[0].type;
@@ -386,15 +669,20 @@ const PlacesManager = {
       return {
         ...place,
         crowdLevel: effectiveCrowd,
+        isOpenNow: OpeningHours.isOpenNow(place.openingHours),
         evaluation: evalData,
         recentReport: reports.length > 0 ? reports[0] : null
       };
     });
 
+    // 営業時間外(確認できたもの)は常に後ろへ。営業中・不明は従来の並び順
+    const closedRank = (p) => (p.isOpenNow === false ? 1 : 0);
+
     if (sortBy === 'distance') {
-      list.sort((a, b) => a.evaluation.distance - b.evaluation.distance);
+      list.sort((a, b) => closedRank(a) - closedRank(b) || a.evaluation.distance - b.evaluation.distance);
     } else {
       list.sort((a, b) => {
+        if (closedRank(a) !== closedRank(b)) return closedRank(a) - closedRank(b);
         if (b.evaluation.score !== a.evaluation.score) {
           return b.evaluation.score - a.evaluation.score;
         }

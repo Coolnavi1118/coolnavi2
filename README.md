@@ -25,7 +25,7 @@ CoolNavi は、炎天下の外出時や熱中症の危険がある際に、ユ�
    - 「道の左側が建物の日陰です」「正面からの直射日光に注意」といった熱中症対策アドバイスを自動提示。
 5. **Web Audio API によるクリスタルサウンド & 触覚ハプティクス**
    - 外部音声ファイル不要。ブラウザ内で直接クリスタルベル音（高周波シンセシス）を生成し、AR起動時やロックオン時、曲がり角接近時に涼やかなサウンドと微小バイブレーションでフィードバック。
-6. **CartoDB Positron スタイリッシュベクター地図 (Leaflet)**
+6. **OpenStreetMap 地図タイル (Leaflet)**
    - AppleマップやUberのように視認性の高いホワイト・ベクター調の地図タイル。
    - 3重のシアン・グローパルスアニメーションの現在地ピンと、光彩グロー付きの立体道路ルートライン。
 7. **スマートフィルターチップ**
@@ -39,9 +39,9 @@ CoolNavi は、炎天下の外出時や熱中症の危険がある際に、ユ�
 - **デザイン**: Glassmorphism, Ambient Light Gradients, Neon Cyber HUD
 - **地図ライブラリ**: [Leaflet](https://leafletjs.com/) (v1.9.4) + [CartoDB Positron](https://carto.com/)
 - **オープンデータ & 公開API**:
-  - OpenStreetMap Overpass API (周辺避難施設・クーリングシェルター)
+  - OpenStreetMap Overpass API 複数ミラー (周辺施設)。失敗時は OSM Core API → Photon に自動切替
   - Open-Meteo API (リアルタイム気象・湿度・暑さ指数)
-  - OSRM (Open Source Routing Machine) (歩行者道路ルーティング)
+  - OSRM 歩行者プロファイル (routing.openstreetmap.de)
 - **デバイス機能**:
   - Geolocation API (`getCurrentPosition`, `watchPosition`)
   - DeviceOrientation API (`webkitCompassHeading`, 傾きピッチ・ロール検知)
