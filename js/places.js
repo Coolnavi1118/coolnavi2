@@ -16,6 +16,8 @@ const PlacesManager = {
   fetchError: null,
   lastSearchRadius: 2000,
   LOCAL_STORAGE_REPORTS_KEY: 'coolnavi_user_reports',
+  officialShelters: null, // data/shelters.json の内容 (未取得は null)
+  officialDataInfo: null,
 
   parseBooleanTag(val) {
     if (val === 'yes' || val === 'true' || val === true) return true;
@@ -471,6 +473,74 @@ out center tags 300;`;
   },
 
   /**
+   * 公式の指定暑熱避難施設データ (data/shelters.json) を読み込む。無ければ空として扱う
+   * 形式は README の「公式データの追加」を参照
+   */
+  async loadOfficialShelters() {
+    if (this.officialShelters !== null) return this.officialShelters;
+    try {
+      const data = await this.fetchJsonWithTimeout('data/shelters.json?v=' + Date.now(), {}, 6000);
+      const list = Array.isArray(data && data.shelters) ? data.shelters : [];
+      this.officialShelters = list.filter(
+        s => s && s.name && typeof s.latitude === 'number' && typeof s.longitude === 'number'
+      );
+      this.officialDataInfo = { updated: data.updated || null, source: data.source || null };
+    } catch (e) {
+      this.officialShelters = [];
+      this.officialDataInfo = null;
+    }
+    return this.officialShelters;
+  },
+
+  /**
+   * 公式データを検索結果へ反映。同じ施設がOSMにもあれば公式の情報で上書きし、無ければ追加
+   */
+  mergeOfficialShelters(collected, lat, lon, radius) {
+    const norm = (t) => String(t || '').replace(/[\s　]/g, '');
+    for (const o of (this.officialShelters || [])) {
+      const dist = calculateDistance(lat, lon, o.latitude, o.longitude);
+      if (dist > radius) continue;
+
+      const official = {
+        coolingShelter: true,
+        designatedAuthority: o.municipality ? `${o.municipality} 指定暑熱避難施設` : '指定暑熱避難施設',
+        facilityType: '指定暑熱避難施設',
+        address: o.address || null,
+        addressSource: o.address ? 'official' : null,
+        openingHours: o.openingHours || null,
+        openingHoursText: o.hoursText || null,
+        capacity: typeof o.capacity === 'number' && o.capacity > 0 ? o.capacity : null,
+        lastUpdated: `公式データ${this.officialDataInfo && this.officialDataInfo.updated ? ' (' + this.officialDataInfo.updated + ')' : ''}`
+      };
+
+      const twin = collected.find(p =>
+        calculateDistance(p.latitude, p.longitude, o.latitude, o.longitude) < 100 &&
+        (norm(p.name).includes(norm(o.name)) || norm(o.name).includes(norm(p.name)))
+      );
+
+      if (twin) {
+        Object.assign(twin, official, {
+          openingHours: official.openingHours || twin.openingHours,
+          capacity: official.capacity !== null ? official.capacity : twin.capacity,
+          address: official.address || twin.address
+        });
+      } else {
+        collected.push({
+          id: `official_${norm(o.name)}_${o.latitude.toFixed(5)}_${o.longitude.toFixed(5)}`,
+          name: o.name,
+          latitude: o.latitude,
+          longitude: o.longitude,
+          airConditioner: true, // 指定の要件に冷房設備が含まれる
+          seat: null, toilet: null, indoor: null, waterDispenser: null, crowdLevel: null,
+          distance: dist,
+          description: o.note || null,
+          ...official
+        });
+      }
+    }
+  },
+
+  /**
    * 現在地の緯度経度から周辺の施設をリアルタイム取得
    */
   async fetchPlacesByLocation(lat, lon, radius = 2000) {
@@ -531,7 +601,15 @@ out center tags 300;`;
       }
     }
 
-    if (!sourceSucceeded && lastError) {
+    // 公式データがあれば反映 (OSM側が全滅でも公式データだけで表示できる)
+    try {
+      await this.loadOfficialShelters();
+      this.mergeOfficialShelters(collected, lat, lon, radius);
+    } catch (e) {
+      console.warn('公式データの反映に失敗:', e.message);
+    }
+
+    if (!sourceSucceeded && lastError && collected.length === 0) {
       console.warn('周辺施設検索失敗:', lastError.message);
       this.places = [];
       this.fetchStatus = 'error';
@@ -698,10 +776,22 @@ out center tags 300;`;
     return list.length > 0 ? list[0] : null;
   },
 
+  REPORT_TTL_MS: 3 * 60 * 60 * 1000, // 混雑報告は3時間で失効
+
+  formatReportAge(timestamp) {
+    const min = Math.floor((Date.now() - timestamp) / 60000);
+    if (min < 1) return 'たった今';
+    if (min < 60) return `${min}分前`;
+    return `${Math.floor(min / 60)}時間前`;
+  },
+
   getReportsForPlace(placeId) {
     try {
       const allReports = JSON.parse(localStorage.getItem(this.LOCAL_STORAGE_REPORTS_KEY) || '{}');
-      return allReports[placeId] || [];
+      const now = Date.now();
+      return (allReports[placeId] || [])
+        .filter(r => typeof r.timestamp === 'number' && now - r.timestamp < this.REPORT_TTL_MS)
+        .map(r => ({ ...r, timeFormatted: this.formatReportAge(r.timestamp) }));
     } catch (e) {
       return [];
     }

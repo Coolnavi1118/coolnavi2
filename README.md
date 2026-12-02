@@ -61,3 +61,33 @@ git push origin main
 ```
 
 プッシュ完了後、スマホの Safari で **`https://izawakyo.github.io/coolnavi/`** を開くと、最新のハイエンドデザインと現在地連動ナビがそのまま動作します！
+
+---
+
+## 📋 公式の指定暑熱避難施設データの追加
+
+指定暑熱避難施設は市町村が指定・公表しており、全国を一括で取得できる公開データは確認できていません（環境再生保全機構(ERCA)がクーリングシェルターマップを公開）。そのため、自治体のオープンデータなどから得た情報を `data/shelters.json` に追加すると、検索結果に反映されます。同じ施設がOSMにもあれば公式情報で上書きし、無ければ追加します。
+
+```json
+{
+  "updated": "2026-12-02",
+  "source": "○○市オープンデータ",
+  "shelters": [
+    {
+      "name": "○○市立中央図書館",
+      "latitude": 36.4,
+      "longitude": 139.9,
+      "address": "○○市1-1-1",
+      "municipality": "○○市",
+      "capacity": 20,
+      "openingHours": "Mo-Fr 09:00-17:00; Sa 09:00-12:00; PH off",
+      "hoursText": "平日9時〜17時、土曜9時〜12時",
+      "note": "1階ロビーを開放"
+    }
+  ]
+}
+```
+
+- 必須は `name` `latitude` `longitude` です。他は省略できます。
+- `openingHours` は OSM の `opening_hours` 形式です（営業中の判定に使います。祝日は `PH`）。書けない場合は `hoursText`（そのまま表示）だけでも構いません。
+- 年末年始の休業は祝日ではないため、`openingHours` に明記してください。

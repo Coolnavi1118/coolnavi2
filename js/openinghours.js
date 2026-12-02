@@ -2,7 +2,8 @@
  * openinghours.js - OSM opening_hours の簡易判定
  *
  * 対応: 24/7 / "Mo-Fr 09:00-17:00; Sa 09:00-12:00" / off・closed / 複数時間帯 / 日跨ぎ(22:00-02:00)
- * 非対応(=判定不能で null を返す): PH・SH(祝日)、月・週指定、日の出日没、"+" など
+ * PH(祝日)は日本の祝日として判定 (JapanHolidays)。"PH off" / "Mo-Fr,PH 09:00-17:00" など
+ * 非対応(=判定不能で null を返す): SH(学校休暇)、月・週指定、日の出日没、"+" など
  *
  * 戻り値: true(営業中) / false(営業時間外) / null(不明)
  * 時刻は端末のローカル時刻で判定します。
@@ -11,12 +12,16 @@
 const OpeningHours = (() => {
   const DAYS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
   const DAY_RE = '(?:Mo|Tu|We|Th|Fr|Sa|Su)';
-  const DAY_SPEC_RE = new RegExp(`^${DAY_RE}(?:-${DAY_RE})?(?:,${DAY_RE}(?:-${DAY_RE})?)*$`);
+  const ITEM_RE = `(?:${DAY_RE}(?:-${DAY_RE})?|PH)`;
+  const DAY_SPEC_RE = new RegExp(`^${ITEM_RE}(?:,${ITEM_RE})*$`);
   const TIME_RANGE_RE = /^\d{1,2}:\d{2}-\d{1,2}:\d{2}$/;
 
+  /** 曜日指定を { set: 曜日番号の集合, ph: 祝日を含むか } にする */
   function expandDays(spec) {
     const set = new Set();
+    let ph = false;
     for (const part of spec.split(',')) {
+      if (part === 'PH') { ph = true; continue; }
       const [a, b] = part.split('-');
       const ia = DAYS.indexOf(a);
       if (b === undefined) {
@@ -29,7 +34,7 @@ const OpeningHours = (() => {
         }
       }
     }
-    return set;
+    return { set, ph };
   }
 
   function toMinutes(hhmm) {
@@ -45,7 +50,7 @@ const OpeningHours = (() => {
     if (text === '24/7') return [{ days: null, off: false, ranges: [[0, 1440]] }];
 
     // "09:00-17:00, Sa 09:00-12:00" のようなカンマ区切りの規則をセミコロンに揃える
-    text = text.replace(/(\d),\s+(?=(?:Mo|Tu|We|Th|Fr|Sa|Su)\b)/g, '$1;');
+    text = text.replace(/(\d),\s+(?=(?:Mo|Tu|We|Th|Fr|Sa|Su|PH)\b)/g, '$1;');
     const rules = [];
 
     for (const chunk of text.split(';')) {
@@ -84,13 +89,14 @@ const OpeningHours = (() => {
     return rules.length > 0 ? rules : null;
   }
 
-  /** ある曜日の営業時間帯(後の規則が前の規則を上書き)。規則に該当しなければ空(=休み) */
-  function intervalsForDay(rules, dayIdx) {
+  /** ある日の営業時間帯(後の規則が前の規則を上書き)。規則に該当しなければ空(=休み) */
+  function intervalsForDate(rules, date) {
+    const dayIdx = date.getDay();
+    const holiday = JapanHolidays.isHoliday(date);
     let intervals = [];
     for (const rule of rules) {
-      if (rule.days === null || rule.days.has(dayIdx)) {
-        intervals = rule.off ? [] : rule.ranges;
-      }
+      const matches = rule.days === null || rule.days.set.has(dayIdx) || (rule.days.ph && holiday);
+      if (matches) intervals = rule.off ? [] : rule.ranges;
     }
     return intervals;
   }
@@ -99,14 +105,14 @@ const OpeningHours = (() => {
     const rules = parse(raw);
     if (!rules) return null;
 
-    const day = now.getDay();
     const minutes = now.getHours() * 60 + now.getMinutes();
+    const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
 
-    for (const [s, e] of intervalsForDay(rules, day)) {
+    for (const [s, e] of intervalsForDate(rules, now)) {
       if (minutes >= s && minutes < e) return true;
     }
     // 前日からの日跨ぎ営業
-    for (const [, e] of intervalsForDay(rules, (day + 6) % 7)) {
+    for (const [, e] of intervalsForDate(rules, yesterday)) {
       if (e > 1440 && minutes < e - 1440) return true;
     }
     return false;

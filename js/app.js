@@ -50,6 +50,14 @@ window.CoolNaviApp = {
     return `<span class="tag-pill-glow unknown">${icon} ${name}: 不明</span>`;
   },
 
+  officialMapNote() {
+    return `<div class="official-map-note" style="margin:12px 4px;font-size:12px;opacity:.8;line-height:1.6;">
+      ℹ️ 施設情報は OpenStreetMap などの公開データです。正式な指定暑熱避難施設は、
+      <a href="https://www.erca.go.jp/heatstroke/shonetsu/index.html" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;">環境再生保全機構(ERCA)のクーリングシェルターマップ</a>
+      でも確認できます。開放は熱中症特別警戒アラート発表時に限られる場合があります。
+    </div>`;
+  },
+
   formatOpenBadge(isOpenNow) {
     if (isOpenNow === true) return '<span class="crowd-status crowd-low">🟢 営業中</span>';
     if (isOpenNow === false) return '<span class="crowd-status crowd-high">🔴 営業時間外</span>';
@@ -762,7 +770,7 @@ window.CoolNaviApp = {
           </div>
         </div>
       `;
-    }).join('');
+    }).join('') + this.officialMapNote();
   },
 
   renderMapPlaces() {
@@ -909,7 +917,7 @@ window.CoolNaviApp = {
 
     const capText = place.capacity !== null ? `${place.capacity}名` : '不明';
     const authText = place.designatedAuthority || place.facilityType || '不明';
-    const hoursText = place.openingHours || '不明';
+    const hoursText = place.openingHours || place.openingHoursText || '不明';
     const initialAddressText = place.address
       ? this.escapeHtml(place.address)
       : (!place._addressLookupAttempted ? '住所を確認中...' : '不明');

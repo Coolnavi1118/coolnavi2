@@ -103,45 +103,61 @@ function getMagneticDeclination(lat, lon) {
 }
 
 /**
- * 太陽の位置（方位角・高度）を現在時刻と緯度経度から簡易推定
- * 日陰歩行ナビゲーションに使用
+ * 太陽の位置（方位角: 北=0°で時計回り、高度: 水平=0°）を天文計算で求める
+ * 日付・緯度・経度(南中時刻のずれ)を考慮した標準的な近似式 (誤差は1度未満程度)
  */
 function getSunPosition(lat, lon, date = new Date()) {
-  const hours = date.getHours() + date.getMinutes() / 60;
-  // 太陽は正午(12時)に真南(180度)にあると近似
-  const hourAngle = (hours - 12) * 15; // 1時間で15度
-  const azimuth = (180 + hourAngle + 360) % 360; // 太陽の方位角(度)
-  
-  // 太陽高度(度): 正午をピークに簡易サイン波で近似
-  const peakAltitude = 90 - lat + 23.45; // 夏至付近
-  const altitude = Math.max(0, Math.sin((hours - 6) / 12 * Math.PI) * peakAltitude);
+  const rad = Math.PI / 180;
+  const n = date.getTime() / 86400000 + 2440587.5 - 2451545.0; // J2000.0からの日数
+
+  const meanLon = (280.460 + 0.9856474 * n) % 360;
+  const g = ((357.528 + 0.9856003 * n) % 360) * rad;
+  const eclLon = (meanLon + 1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g)) * rad;
+  const eps = (23.439 - 0.0000004 * n) * rad;
+
+  const ra = Math.atan2(Math.cos(eps) * Math.sin(eclLon), Math.cos(eclLon));
+  const dec = Math.asin(Math.sin(eps) * Math.sin(eclLon));
+
+  const gmst = (280.46061837 + 360.98564736629 * n) % 360;
+  const hourAngle = (gmst + lon) * rad - ra;
+  const latR = lat * rad;
+
+  const altitude = Math.asin(
+    Math.sin(latR) * Math.sin(dec) + Math.cos(latR) * Math.cos(dec) * Math.cos(hourAngle)
+  ) / rad;
+
+  // 南基準(西向き正)の方位角 → 北基準(時計回り)に変換
+  const azFromSouth = Math.atan2(
+    Math.sin(hourAngle),
+    Math.cos(hourAngle) * Math.sin(latR) - Math.tan(dec) * Math.cos(latR)
+  ) / rad;
+  const azimuth = (azFromSouth + 180 + 360) % 360;
 
   return { azimuth, altitude };
 }
 
 /**
  * 進行方向(bearing)と太陽の位置から「日陰のアドバイス」を生成
+ * ※建物データは使っていないため、日陰の有無は断定せず「影ができやすい側」として案内します
  */
 function getShadeAdvice(bearing, lat = 35.68, lon = 139.76) {
   const sun = getSunPosition(lat, lon);
   if (sun.altitude < 5) {
-    return { side: "neutral", text: "直射日光は弱まっています。安全に進んでください。" };
+    return { side: "neutral", text: "太陽が低く、直射日光は弱まっています。安全に進んでください。" };
   }
 
-  // 進行方向に対する太陽の相対角度
+  // 進行方向に対する太陽の相対角度 (右が正)
   let relAngle = (sun.azimuth - bearing + 360) % 360;
   if (relAngle > 180) relAngle -= 360;
 
   if (Math.abs(relAngle) < 30) {
-    return { side: "front", text: "正面から強い直射日光。日傘や建物の影を意識して歩きましょう。" };
+    return { side: "front", text: "太陽がほぼ正面です。日傘や帽子で日差しを避け、建物や街路樹の影があれば活用しましょう。" };
   } else if (Math.abs(relAngle) > 150) {
-    return { side: "back", text: "背後からの日差し。自分の影を前に見ながら進めます。" };
+    return { side: "back", text: "太陽は背後です。背中に日差しを受けるため、首元や頭を冷やしながら進みましょう。" };
   } else if (relAngle > 0) {
-    // 太陽は右側にある -> 道路の「左側」が建物の日陰になる
-    return { side: "left", text: "道の【左側】が建物の日陰です。左寄りを歩くと涼しく移動できます。" };
+    return { side: "left", text: "太陽は進行方向の右側です。建物があれば道の【左側】に影ができやすいので、左寄りを歩くと日差しを避けられます。" };
   } else {
-    // 太陽は左側にある -> 道路の「右側」が日陰
-    return { side: "right", text: "道の【右側】が建物の日陰です。右寄りを歩くと涼しく移動できます。" };
+    return { side: "right", text: "太陽は進行方向の左側です。建物があれば道の【右側】に影ができやすいので、右寄りを歩くと日差しを避けられます。" };
   }
 }
 
