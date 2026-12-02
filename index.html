@@ -84,7 +84,7 @@
           <div class="weather-metrics-grid">
             <div class="w-metric-box">
               <span class="w-metric-num" id="weather-wbgt">--℃</span>
-              <span class="w-metric-label">暑さ指数 (WBGT)</span>
+              <span class="w-metric-label">参考WBGT (推計)</span>
             </div>
             <div class="w-metric-box">
               <span class="w-metric-num" id="weather-humidity">--%</span>
@@ -96,9 +96,16 @@
             </div>
           </div>
 
+          <div id="weather-wbgt-note" class="weather-wbgt-note">
+            ※参考WBGTは気温・湿度からの簡易推計値であり、環境省公式WBGTではありません
+          </div>
+
           <p id="weather-message" class="weather-advice-glass">
             現在地の気象状況を確認中...
           </p>
+          <div id="weather-error-action" class="weather-error-action" style="display:none;">
+            <button class="btn-secondary-glass" onclick="window.CoolNaviApp.retryWeather()">🔄 気象情報を再取得</button>
+          </div>
         </div>
 
         <!-- 現在地ステータスバー -->
@@ -204,6 +211,8 @@
       <section id="tab-view-map" class="tab-view">
         <div id="map-container"></div>
 
+        <div id="map-route-warning" class="map-route-warning" style="display:none;"></div>
+
         <div class="map-floating-controls">
           <button id="btn-map-center" class="map-fab-glass" title="現在地にフォーカス">
             📍 現在地へ
@@ -252,9 +261,19 @@
               <div id="ar-target-name" class="live-ar-target-name">施設を選択してください</div>
             </header>
 
-            <!-- 中央カメラビューポート (右上に表示バッジ & 路面に立体プロジェクション矢印) -->
+            <!-- 中央カメラビューポート (各種警告ピル & 右上表示バッジ & 路面立体矢印) -->
             <div class="live-ar-viewport">
               <div class="live-ar-badge">表示イメージ</div>
+
+              <!-- AR警告・ステータス通知スタック -->
+              <div class="ar-alerts-stack">
+                <div id="ar-arrival-banner" class="ar-warn-pill success" style="display:none;">
+                  🎉 目的地に到着しました！
+                </div>
+                <div id="ar-gps-warning" class="ar-warn-pill warning" style="display:none;"></div>
+                <div id="ar-compass-warning" class="ar-warn-pill danger" style="display:none;"></div>
+                <div id="ar-route-warning" class="ar-warn-pill warning" style="display:none;"></div>
+              </div>
 
               <!-- 路面に投影された3Dパースペクティブ矢印 -->
               <div class="live-ar-ground-plane">
@@ -264,17 +283,17 @@
                     <svg viewBox="0 0 160 260" class="svg-arrow">
                       <defs>
                         <linearGradient id="cyanGradStraight" x1="0%" y1="100%" x2="0%" y2="0%">
-                          <stop offset="0%" stop-color="#00A5CF"/>
-                          <stop offset="50%" stop-color="#00C8E5"/>
-                          <stop offset="100%" stop-color="#26E5FF"/>
+                          <stop offset="0%" stop-color="#00A5CF" />
+                          <stop offset="50%" stop-color="#00C8E5" />
+                          <stop offset="100%" stop-color="#26E5FF" />
                         </linearGradient>
                         <filter id="cyanGlowStraight" x="-20%" y="-20%" width="140%" height="140%">
-                          <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="rgba(0,180,220,0.5)"/>
+                          <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="rgba(0,180,220,0.5)" />
                         </filter>
                       </defs>
                       <!-- 手前幅広・奥へ伸びるパース直進矢印 -->
-                      <polygon points="56,250 104,250 100,95 142,95 80,10 18,95 60,95"
-                               fill="url(#cyanGradStraight)" filter="url(#cyanGlowStraight)" />
+                      <polygon points="56,250 104,250 100,95 142,95 80,10 18,95 60,95" fill="url(#cyanGradStraight)"
+                        filter="url(#cyanGlowStraight)" />
                     </svg>
                   </div>
 
@@ -283,17 +302,18 @@
                     <svg viewBox="0 0 260 160" class="svg-arrow">
                       <defs>
                         <linearGradient id="cyanGradRight" x1="0%" y1="100%" x2="100%" y2="0%">
-                          <stop offset="0%" stop-color="#00A5CF"/>
-                          <stop offset="60%" stop-color="#00C8E5"/>
-                          <stop offset="100%" stop-color="#26E5FF"/>
+                          <stop offset="0%" stop-color="#00A5CF" />
+                          <stop offset="60%" stop-color="#00C8E5" />
+                          <stop offset="100%" stop-color="#26E5FF" />
                         </linearGradient>
                         <filter id="cyanGlowRight" x="-20%" y="-20%" width="140%" height="140%">
-                          <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="rgba(0,180,220,0.5)"/>
+                          <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="rgba(0,180,220,0.5)" />
                         </filter>
                       </defs>
                       <!-- 下から奥へ進み右へ鋭く折れる路面右折矢印 -->
-                      <path d="M 50,150 L 92,150 L 92,90 Q 92,62 120,62 L 155,62 L 155,95 L 235,50 L 155,5 L 155,38 L 115,38 Q 62,38 56,80 Z"
-                            fill="url(#cyanGradRight)" filter="url(#cyanGlowRight)" />
+                      <path
+                        d="M 50,150 L 92,150 L 92,90 Q 92,62 120,62 L 155,62 L 155,95 L 235,50 L 155,5 L 155,38 L 115,38 Q 62,38 56,80 Z"
+                        fill="url(#cyanGradRight)" filter="url(#cyanGlowRight)" />
                     </svg>
                   </div>
 
@@ -302,17 +322,18 @@
                     <svg viewBox="0 0 260 160" class="svg-arrow">
                       <defs>
                         <linearGradient id="cyanGradLeft" x1="100%" y1="100%" x2="0%" y2="0%">
-                          <stop offset="0%" stop-color="#00A5CF"/>
-                          <stop offset="60%" stop-color="#00C8E5"/>
-                          <stop offset="100%" stop-color="#26E5FF"/>
+                          <stop offset="0%" stop-color="#00A5CF" />
+                          <stop offset="60%" stop-color="#00C8E5" />
+                          <stop offset="100%" stop-color="#26E5FF" />
                         </linearGradient>
                         <filter id="cyanGlowLeft" x="-20%" y="-20%" width="140%" height="140%">
-                          <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="rgba(0,180,220,0.5)"/>
+                          <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="rgba(0,180,220,0.5)" />
                         </filter>
                       </defs>
                       <!-- 下から奥へ進み左へ鋭く折れる路面左折矢印 -->
-                      <path d="M 210,150 L 168,150 L 168,90 Q 168,62 140,62 L 105,62 L 105,95 L 25,50 L 105,5 L 105,38 L 145,38 Q 198,38 204,80 Z"
-                            fill="url(#cyanGradLeft)" filter="url(#cyanGlowLeft)" />
+                      <path
+                        d="M 210,150 L 168,150 L 168,90 Q 168,62 140,62 L 105,62 L 105,95 L 25,50 L 105,5 L 105,38 L 145,38 Q 198,38 204,80 Z"
+                        fill="url(#cyanGradLeft)" filter="url(#cyanGlowLeft)" />
                     </svg>
                   </div>
 
@@ -327,6 +348,7 @@
             <!-- 下部ナビゲーションパネル -->
             <footer class="live-ar-footer">
               <div id="live-ar-instruction" class="live-ar-instruction">この道を直進してください</div>
+              <div id="live-ar-subtext" class="live-ar-subtext"></div>
 
               <div class="live-ar-distance">
                 <span class="dist-prefix">あと</span>
@@ -335,8 +357,9 @@
               </div>
 
               <div class="live-ar-credit">CoolNavi</div>
+              <div id="live-ar-telemetry" class="live-ar-telemetry">偏角補正 --° | GPS精度 --</div>
 
-              <button id="btn-live-ar-back" class="btn-live-ar-back" onclick="window.CoolNaviApp.switchTab('map')">
+              <button id="btn-live-ar-back" class="btn-live-ar-back">
                 地図に戻る
               </button>
 

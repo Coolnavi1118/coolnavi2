@@ -121,6 +121,9 @@ const MapManager = {
       }).addTo(this.map);
 
       const evalData = place.evaluation || calculateRecommendationScore(place, LocationManager.currentLocation);
+      const acLabel = place.airConditioner === true ? '❄️ 冷房あり' : place.airConditioner === false ? '❄️ 冷房なし' : '❄️ 冷房: 不明';
+      const waterLabel = place.waterDispenser === true ? '💧 給水あり' : place.waterDispenser === false ? '💧 給水なし' : '💧 給水: 不明';
+      const seatLabel = place.seat === true ? '🪑 座席あり' : place.seat === false ? '🪑 座席なし' : '🪑 座席: 不明';
 
       const popupContent = `
         <div class="map-popup-card">
@@ -130,9 +133,9 @@ const MapManager = {
           </div>
           <div class="popup-title">${place.name}</div>
           <div class="popup-features">
-            <span class="feat-tag">❄️ 強冷房</span>
-            ${place.waterDispenser ? '<span class="feat-tag water">💧 無料給水</span>' : ''}
-            <span class="feat-tag">🪑 休憩座席</span>
+            <span class="feat-tag">${acLabel}</span>
+            <span class="feat-tag">${waterLabel}</span>
+            <span class="feat-tag">${seatLabel}</span>
           </div>
           <button class="popup-select-btn" onclick="window.CoolNaviApp.selectPlaceFromMap('${place.id}')">
             ここへナビ開始 ➔

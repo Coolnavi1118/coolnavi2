@@ -38,6 +38,71 @@ function calculateBearing(lat1, lon1, lat2, lon2) {
 }
 
 /**
+ * 地点Pから線分AB(緯度経度)までの最短距離(メートル)を算出 (ルート逸脱検知用)
+ */
+function pointToSegmentDistance(pLat, pLon, aLat, aLon, bLat, bLon) {
+  const latRef = pLat * Math.PI / 180;
+  const mPerDegLat = 111132.92;
+  const mPerDegLon = 111412.84 * Math.cos(latRef);
+
+  const px = (pLon - aLon) * mPerDegLon;
+  const py = (pLat - aLat) * mPerDegLat;
+  const bx = (bLon - aLon) * mPerDegLon;
+  const by = (bLat - aLat) * mPerDegLat;
+
+  const lenSq = bx * bx + by * by;
+  if (lenSq === 0) {
+    return Math.sqrt(px * px + py * py);
+  }
+
+  let t = (px * bx + py * by) / lenSq;
+  t = Math.max(0, Math.min(1, t));
+
+  const closestX = t * bx;
+  const closestY = t * by;
+  const dx = px - closestX;
+  const dy = py - closestY;
+  return Math.sqrt(dx * dx + dy * dy);
+}
+
+/**
+ * 緯度経度から磁気偏角(度: 東偏正 / 西偏負)を算出
+ * 日本国内では国土地理院の2次多項式モデル＋経年変化を適用
+ */
+function getMagneticDeclination(lat, lon) {
+  if (typeof lat !== 'number' || typeof lon !== 'number' || isNaN(lat) || isNaN(lon)) {
+    return 0;
+  }
+
+  // 日本周辺 (北緯20〜46度, 東経122〜154度)
+  if (lat >= 20 && lat <= 46 && lon >= 122 && lon <= 154) {
+    const phi = lat - 37;
+    const lam = lon - 138;
+    const yearsSince2020 = Math.max(0, new Date().getFullYear() - 2020);
+    // 2020.0年値ベースの近似式 + 西偏の経年進行 (約 +0.05度/年)
+    const westDeclination =
+      (7 + 57.201 / 60) +
+      (18.75 / 60) * phi -
+      (6.761 / 60) * lam +
+      (0.059 / 60) * phi * phi -
+      (0.014 / 60) * phi * lam -
+      (0.579 / 60) * lam * lam +
+      yearsSince2020 * 0.05;
+    return Number((-westDeclination).toFixed(2));
+  }
+
+  // 日本国外の簡易双極子近似 (磁北極 80.7N, 72.7W)
+  const poleLat = 80.7 * Math.PI / 180;
+  const poleLon = -72.7 * Math.PI / 180;
+  const latRad = lat * Math.PI / 180;
+  const lonRad = lon * Math.PI / 180;
+  const dLon = poleLon - lonRad;
+  const y = Math.sin(dLon) * Math.cos(poleLat);
+  const x = Math.cos(latRad) * Math.sin(poleLat) - Math.sin(latRad) * Math.cos(poleLat) * Math.cos(dLon);
+  return Number((Math.atan2(y, x) * 180 / Math.PI).toFixed(2));
+}
+
+/**
  * 太陽の位置（方位角・高度）を現在時刻と緯度経度から簡易推定
  * 日陰歩行ナビゲーションに使用
  */
@@ -117,60 +182,60 @@ function calculateRecommendationScore(place, currentLocation) {
     score += 20;
   }
 
-  // 2. 冷房設備 (最大25点)
-  if (place.airConditioner) {
+  // 2. 冷房設備 (最大25点: 確認された場合のみ加点)
+  if (place.airConditioner === true) {
     score += 25;
-    tags.push("強冷房完備");
+    tags.push("冷房あり");
   }
 
-  // 3. クーリングシェルター公的指定 (最大15点)
-  if (place.coolingShelter) {
+  // 3. クーリングシェルター公的指定 (最大15点: 確認された場合のみ加点)
+  if (place.coolingShelter === true) {
     score += 15;
     tags.push("指定暑熱避難施設");
     reasons.push("公的避難シェルター");
   }
 
-  // 4. 休憩座席 (最大10点)
-  if (place.seat) {
+  // 4. 休憩座席 (最大10点: 確認された場合のみ加点)
+  if (place.seat === true) {
     score += 10;
-    tags.push("休憩座席あり");
+    tags.push("座席あり");
   }
 
-  // 5. 冷水機・給水スポット (最大5点)
-  if (place.waterDispenser) {
+  // 5. 冷水機・給水スポット (最大5点: 確認された場合のみ加点)
+  if (place.waterDispenser === true) {
     score += 5;
-    tags.push("無料給水スポット");
+    tags.push("給水あり");
   }
 
-  // 6. 屋内施設 (最大5点)
-  if (place.indoor) {
+  // 6. 屋内施設 (最大5点: 確認された場合のみ加点)
+  if (place.indoor === true) {
     score += 5;
-    tags.push("完全屋内");
+    tags.push("屋内");
   }
 
-  // 7. 混雑度 (最大5点)
+  // 7. 混雑度 (最大5点: 実報告がある場合のみ反映)
   if (place.crowdLevel === 'low') {
     score += 5;
-    tags.push("空いていて快適");
+    tags.push("空きあり(報告)");
     reasons.push("ゆったり休憩可能");
   } else if (place.crowdLevel === 'medium') {
     score += 3;
-    tags.push("適度な利用状況");
+    tags.push("適度な利用(報告)");
   }
 
   score = Math.min(100, Math.max(0, Math.round(score)));
 
-  let rank = "通常";
+  let rank = "周辺施設";
   let badgeClass = "badge-normal";
 
-  if (score >= 85) {
+  if (score >= 75) {
     rank = "最優先おすすめ避難先";
     badgeClass = "badge-super";
-  } else if (score >= 70) {
-    rank = "快適避難シェルター";
-    badgeClass = "badge-high";
   } else if (score >= 50) {
-    rank = "休憩可能スポット";
+    rank = "おすすめ候補";
+    badgeClass = "badge-high";
+  } else if (score >= 30) {
+    rank = "近隣スポット";
     badgeClass = "badge-mid";
   }
 
@@ -182,6 +247,6 @@ function calculateRecommendationScore(place, currentLocation) {
     distance,
     walkingMinutes: calculateWalkingMinutes(distance),
     formattedDistance: formatDistance(distance),
-    primaryReason: reasons.length > 0 ? reasons.join('・') : "暑熱避難所"
+    primaryReason: reasons.length > 0 ? reasons.join('・') : (place.facilityType || "周辺施設")
   };
 }

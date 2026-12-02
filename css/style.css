@@ -2030,4 +2030,122 @@ body.in-ar-mode .app-header-glass {
   font-size: 0.8rem;
   color: var(--text-secondary);
   line-height: 1.5;
+  margin-bottom: 12px;
+}
+
+.weather-wbgt-note {
+  font-size: 0.68rem;
+  color: var(--text-muted);
+  margin-bottom: 10px;
+  line-height: 1.4;
+}
+
+.weather-error-action {
+  margin-top: 10px;
+}
+
+.map-route-warning {
+  position: absolute;
+  top: calc(var(--sat) + 66px);
+  left: 14px;
+  right: 14px;
+  z-index: 30;
+  background: rgba(120, 53, 15, 0.92);
+  border: 1px solid rgba(251, 191, 36, 0.55);
+  color: #FEF3C7;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  font-size: 0.78rem;
+  font-weight: 700;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  backdrop-filter: blur(10px);
+}
+
+.ar-alerts-stack {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  right: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 20;
+  pointer-events: auto;
+  padding-right: 105px;
+}
+
+.ar-warn-pill {
+  background: rgba(15, 23, 42, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #FFFFFF;
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 8px 12px;
+  border-radius: 12px;
+  backdrop-filter: blur(10px);
+  line-height: 1.4;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ar-warn-pill.warning {
+  background: rgba(120, 53, 15, 0.88);
+  border-color: rgba(251, 191, 36, 0.65);
+  color: #FEF3C7;
+}
+
+.ar-warn-pill.danger {
+  background: rgba(136, 19, 55, 0.9);
+  border-color: rgba(251, 113, 133, 0.7);
+  color: #FFE4E6;
+}
+
+.ar-warn-pill.success {
+  background: rgba(6, 78, 59, 0.92);
+  border-color: rgba(52, 211, 153, 0.7);
+  color: #D1FAE5;
+}
+
+.ar-warn-btn {
+  align-self: flex-start;
+  background: rgba(255, 255, 255, 0.18);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  color: #FFFFFF;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  cursor: pointer;
+}
+
+.live-ar-subtext {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: #BAE6FD;
+  margin-bottom: 6px;
+  min-height: 1.1em;
+}
+
+.live-ar-telemetry {
+  font-size: 0.7rem;
+  color: #829AA4;
+  margin-top: -10px;
+  margin-bottom: 12px;
+  font-family: monospace;
+}
+
+.tag-pill-glow.unknown {
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-muted);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.tag-pill-glow.unavailable {
+  background: rgba(251, 113, 133, 0.08);
+  color: #FDA4AF;
+  border-color: rgba(251, 113, 133, 0.25);
 }

@@ -1,31 +1,16 @@
 /**
- * routing.js - OSRM (Open Source Routing Machine) 歩行者道路ルーティング
- * 
- * 実際のオープン道路ネットワーク (OpenStreetMap) を利用して、
- * 現在地から涼み場所までの「道路に沿った歩行者ルート」を取得・解析します。
- * 
- * 機能:
- * - 道路網に沿った正確な移動経路座標 (GeoJSON coordinates)
- * - ターンバイターン案内 (右折・左折・直進・交差点距離)
- * - 通り名 (Street names)
- * - 総距離・徒歩所要時間
- * - APIオフライン・エラー時の直線ルート安全フォールバック
+ * routing.js - OSRM 歩行者道路ルーティング・進捗追跡・逸脱検知
  */
 
 const RoutingManager = {
   currentRoute: null,
   activeStepIndex: 0,
+  lastMatchedCoordIndex: 0,
 
   /**
    * 2地点間の歩行者ルートをOSRMオープンAPIから取得
-   * @param {number} startLat 現在地緯度
-   * @param {number} startLon 現在地経度
-   * @param {number} endLat 目的地緯度
-   * @param {number} endLon 目的地経度
-   * @returns {Promise<Object>} ルート情報
    */
   async getWalkingRoute(startLat, startLon, endLat, endLon) {
-    // OSRM 公開歩行者ルーティングAPI (無料・APIキー不要)
     const url = `https://router.project-osrm.org/route/v1/foot/${startLon},${startLat};${endLon},${endLat}?overview=full&geometries=geojson&steps=true`;
 
     // Safari 互換性を完全保証する AbortController (7秒タイムアウト)
@@ -37,83 +22,105 @@ const RoutingManager = {
       clearTimeout(timeoutId);
 
       if (!response.ok) {
-        throw new Error(`Routing API HTTP Error: ${response.status}`);
+        throw new Error(`ルート検索APIエラー (HTTP ${response.status})`);
       }
       const data = await response.json();
 
       if (!data.routes || data.routes.length === 0) {
-        throw new Error("有効な歩行者ルートが見つかりませんでした。");
+        throw new Error('有効な歩行者ルートが見つかりませんでした');
       }
 
       const routeData = data.routes[0];
-      const coordinates = routeData.geometry.coordinates.map(coord => [coord[1], coord[0]]); // [lat, lon] へ変換
+      const coordinates = routeData.geometry.coordinates.map(coord => [coord[1], coord[0]]); // [lat, lon]
       const rawSteps = (routeData.legs && routeData.legs[0] && routeData.legs[0].steps) || [];
 
-      // ステップバイステップの指示を分かりやすい日本語に整形
-      const steps = this.parseSteps(rawSteps, endLat, endLon);
+      const steps = this.parseSteps(rawSteps, coordinates, endLat, endLon);
 
       this.currentRoute = {
-        distance: Math.round(routeData.distance), // メートル
-        duration: routeData.duration, // 秒
+        distance: Math.round(routeData.distance),
+        duration: routeData.duration,
         walkingMinutes: Math.max(1, Math.ceil(routeData.distance / 80)),
         coordinates,
         steps,
-        isRoadNetwork: true
+        isRoadNetwork: true,
+        routeError: null
       };
-      this.activeStepIndex = 0;
+      this.activeStepIndex = steps.length > 1 ? 1 : 0;
+      this.lastMatchedCoordIndex = 0;
 
       return this.currentRoute;
     } catch (err) {
       clearTimeout(timeoutId);
-      console.warn("OSRM歩行者ルーティング失敗。直線フォールバックを使用します:", err.message);
-      return this.generateFallbackRoute(startLat, startLon, endLat, endLon);
+      const errMsg = err.name === 'AbortError'
+        ? '歩行者ルートの検索がタイムアウトしました'
+        : err.message;
+      console.warn('OSRM歩行者ルーティング失敗:', errMsg);
+      return this.generateFallbackRoute(startLat, startLon, endLat, endLon, errMsg);
     }
   },
 
   /**
-   * OSRMのステップ指示を日本語ナビゲーション形式にパース
+   * OSRMステップを日本語ナビゲーション形式にパースし、ルートポリライン頂点と紐付け
    */
-  parseSteps(rawSteps, targetLat, targetLon) {
+  parseSteps(rawSteps, coordinates, targetLat, targetLon) {
     if (!rawSteps || rawSteps.length === 0) {
       return [{
-        instruction: "目的地へ向かって進んでください",
-        modifier: "straight",
-        actionIcon: "↑",
+        stepIndex: 0,
+        instruction: '目的地へ向かって進んでください',
+        type: 'arrive',
+        modifier: 'straight',
+        actionIcon: '↑',
         distance: 0,
-        formattedDistance: "0m",
-        streetName: "目的地方向",
-        location: [targetLat, targetLon]
+        formattedDistance: '0m',
+        streetName: '目的地方向',
+        location: [targetLat, targetLon],
+        coordIndex: Math.max(0, coordinates.length - 1)
       }];
     }
 
+    let searchFromIdx = 0;
     return rawSteps.map((step, idx) => {
       const maneuver = step.maneuver || {};
-      const type = maneuver.type; // 'depart', 'turn', 'new name', 'arrive' など
-      const modifier = maneuver.modifier || 'straight'; // 'right', 'left', 'slight right', etc.
-      const streetName = step.name ? step.name : (idx === rawSteps.length - 1 ? "目的地" : "道なり");
+      const type = maneuver.type || 'turn';
+      const modifier = maneuver.modifier || 'straight';
+      const streetName = step.name ? step.name : (idx === rawSteps.length - 1 ? '目的地' : '道なり');
       const distance = Math.round(step.distance || 0);
+      const loc = maneuver.location ? [maneuver.location[1], maneuver.location[0]] : [targetLat, targetLon];
 
-      let actionIcon = "↑";
-      let instruction = "";
+      // このステップ地点に最も近いポリライン頂点インデックスを検索
+      let bestCoordIdx = searchFromIdx;
+      let bestDist = Infinity;
+      for (let i = searchFromIdx; i < coordinates.length; i++) {
+        const d = calculateDistance(loc[0], loc[1], coordinates[i][0], coordinates[i][1]);
+        if (d < bestDist) {
+          bestDist = d;
+          bestCoordIdx = i;
+        }
+        if (d < 5) break;
+      }
+      searchFromIdx = bestCoordIdx;
+
+      let actionIcon = '↑';
+      let instruction = '';
 
       if (type === 'arrive') {
-        actionIcon = "🏁";
-        instruction = "目的地に到着します";
+        actionIcon = '🏁';
+        instruction = '目的地に到着します';
       } else if (type === 'depart') {
-        actionIcon = "🚶‍♂️";
+        actionIcon = '🚶';
         instruction = `${streetName}を出発します`;
       } else if (modifier.includes('right')) {
-        actionIcon = modifier.includes('slight') ? "↗" : "↱";
-        instruction = `${distance}m先、${streetName}を右折`;
+        actionIcon = modifier.includes('slight') ? '↗' : '↱';
+        instruction = `${streetName}を右折`;
       } else if (modifier.includes('left')) {
-        actionIcon = modifier.includes('slight') ? "↖" : "↰";
-        instruction = `${distance}m先、${streetName}を左折`;
+        actionIcon = modifier.includes('slight') ? '↖' : '↰';
+        instruction = `${streetName}を左折`;
       } else if (modifier === 'uturn') {
-        actionIcon = "↷";
-        instruction = `${distance}m先、Uターン`;
+        actionIcon = '↷';
+        instruction = 'Uターン';
       } else {
-        actionIcon = "↑";
-        instruction = `${distance}m先、${streetName}を直進`;
+        actionIcon = '↑';
+        instruction = `${streetName}を直進`;
       }
 
       return {
@@ -125,15 +132,71 @@ const RoutingManager = {
         distance,
         formattedDistance: formatDistance(distance),
         streetName,
-        location: [maneuver.location[1], maneuver.location[0]] // [lat, lon]
+        location: loc,
+        coordIndex: bestCoordIdx
       };
     });
   },
 
   /**
-   * 現在地に基づいて次の案内ステップ（Next Waypoint）を更新
-   * @param {Object} currentLocation { latitude, longitude }
-   * @returns {Object} 現在のステップ案内情報
+   * 現在地からルートポリラインまでの最短距離と最近傍インデックスを算出
+   */
+  getDistanceToRoute(lat, lon) {
+    if (!this.currentRoute || !this.currentRoute.coordinates || this.currentRoute.coordinates.length < 2) {
+      return { distanceMeters: 0, closestCoordIndex: 0 };
+    }
+
+    const coords = this.currentRoute.coordinates;
+    let minDist = Infinity;
+    let closestSegIdx = 0;
+
+    for (let i = 0; i < coords.length - 1; i++) {
+      const d = pointToSegmentDistance(
+        lat,
+        lon,
+        coords[i][0],
+        coords[i][1],
+        coords[i + 1][0],
+        coords[i + 1][1]
+      );
+      if (d < minDist) {
+        minDist = d;
+        closestSegIdx = i;
+      }
+    }
+
+    const dStart = calculateDistance(lat, lon, coords[closestSegIdx][0], coords[closestSegIdx][1]);
+    const dEnd = calculateDistance(lat, lon, coords[closestSegIdx + 1][0], coords[closestSegIdx + 1][1]);
+    const closestCoordIndex = dEnd < dStart ? closestSegIdx + 1 : closestSegIdx;
+
+    return {
+      distanceMeters: minDist,
+      closestSegmentIndex: closestSegIdx,
+      closestCoordIndex
+    };
+  },
+
+  /**
+   * ルートポリライン上の残り実歩行距離を算出
+   */
+  getRemainingRouteDistance(lat, lon, routeMatch) {
+    if (!this.currentRoute || !this.currentRoute.coordinates || this.currentRoute.coordinates.length < 2) {
+      return null;
+    }
+
+    const coords = this.currentRoute.coordinates;
+    const match = routeMatch || this.getDistanceToRoute(lat, lon);
+    const nextIdx = Math.min(coords.length - 1, (match.closestSegmentIndex || 0) + 1);
+
+    let remaining = calculateDistance(lat, lon, coords[nextIdx][0], coords[nextIdx][1]);
+    for (let i = nextIdx; i < coords.length - 1; i++) {
+      remaining += calculateDistance(coords[i][0], coords[i][1], coords[i + 1][0], coords[i + 1][1]);
+    }
+    return Math.round(remaining);
+  },
+
+  /**
+   * 現在地に基づいて次の案内ステップ（Next Waypoint）と残り距離を更新
    */
   updateCurrentStep(currentLocation) {
     if (!this.currentRoute || !this.currentRoute.steps || this.currentRoute.steps.length === 0) {
@@ -141,10 +204,16 @@ const RoutingManager = {
     }
 
     const steps = this.currentRoute.steps;
+    const accuracy = currentLocation.accuracy || 18;
+    const reachThreshold = Math.max(18, Math.min(35, accuracy));
 
-    // 出発ステップ(0)の場合、向かうべき目標交差点はステップ(1)へ即時進める
     if (this.activeStepIndex === 0 && steps.length > 1) {
       this.activeStepIndex = 1;
+    }
+
+    const routeMatch = this.getDistanceToRoute(currentLocation.latitude, currentLocation.longitude);
+    if (routeMatch.closestCoordIndex > this.lastMatchedCoordIndex) {
+      this.lastMatchedCoordIndex = routeMatch.closestCoordIndex;
     }
 
     let targetStep = steps[this.activeStepIndex];
@@ -157,17 +226,32 @@ const RoutingManager = {
       targetStep.location[1]
     );
 
-    // 交差点の12m以内に到達したら次のステップへ自動移行 (交差点を通過したと判定)
-    while (distToStep < 12 && this.activeStepIndex < steps.length - 1) {
-      this.activeStepIndex++;
-      targetStep = steps[this.activeStepIndex];
-      distToStep = calculateDistance(
-        currentLocation.latitude,
-        currentLocation.longitude,
-        targetStep.location[0],
-        targetStep.location[1]
-      );
+    // ウェイポイント到達、またはポリライン進捗が既にこのステップを明確に通過した場合に次ステップへ移行
+    while (this.activeStepIndex < steps.length - 1) {
+      const passedAlongRoute =
+        typeof targetStep.coordIndex === 'number' &&
+        routeMatch.distanceMeters <= Math.max(25, accuracy + 10) &&
+        routeMatch.closestCoordIndex > targetStep.coordIndex + 1;
+
+      if (distToStep <= reachThreshold || passedAlongRoute) {
+        this.activeStepIndex++;
+        targetStep = steps[this.activeStepIndex];
+        distToStep = calculateDistance(
+          currentLocation.latitude,
+          currentLocation.longitude,
+          targetStep.location[0],
+          targetStep.location[1]
+        );
+      } else {
+        break;
+      }
     }
+
+    const remainingRouteDistance = this.getRemainingRouteDistance(
+      currentLocation.latitude,
+      currentLocation.longitude,
+      routeMatch
+    );
 
     return {
       stepIndex: this.activeStepIndex,
@@ -175,17 +259,19 @@ const RoutingManager = {
       currentStep: targetStep,
       distanceToNextStep: Math.round(distToStep),
       formattedDistanceToNextStep: formatDistance(distToStep),
+      remainingRouteDistance,
+      distanceFromRoute: Math.round(routeMatch.distanceMeters),
       totalRouteDistance: this.currentRoute.distance,
-      walkingMinutes: this.currentRoute.walkingMinutes,
+      walkingMinutes: Math.max(1, Math.ceil((remainingRouteDistance || this.currentRoute.distance) / 80)),
       isArrival: this.activeStepIndex >= steps.length - 1
     };
   },
 
   /**
-   * API利用不能時の直線フォールバックルート生成
+   * API利用不能時の直線フォールバックルート生成 (エラー情報を保持)
    */
-  generateFallbackRoute(startLat, startLon, endLat, endLon) {
-    const dist = calculateDistance(startLat, startLon, endLat, endLon);
+  generateFallbackRoute(startLat, startLon, endLat, endLon, errorMessage = 'ルート取得失敗') {
+    const dist = Math.round(calculateDistance(startLat, startLon, endLat, endLon));
     this.currentRoute = {
       distance: dist,
       duration: dist / 1.33,
@@ -197,31 +283,34 @@ const RoutingManager = {
       steps: [
         {
           stepIndex: 0,
-          instruction: "涼み場所へ向かって進んでください",
-          type: "depart",
-          modifier: "straight",
-          actionIcon: "↑",
+          instruction: '目的地方向へ進んでください',
+          type: 'depart',
+          modifier: 'straight',
+          actionIcon: '↑',
           distance: dist,
           formattedDistance: formatDistance(dist),
-          streetName: "目的地への直線路",
-          location: [endLat, endLon]
+          streetName: '直線方向',
+          location: [endLat, endLon],
+          coordIndex: 0
         },
         {
           stepIndex: 1,
-          instruction: "目的地に到着します",
-          type: "arrive",
-          modifier: "straight",
-          actionIcon: "🏁",
+          instruction: '目的地に到着します',
+          type: 'arrive',
+          modifier: 'straight',
+          actionIcon: '🏁',
           distance: 0,
-          formattedDistance: "0m",
-          streetName: "目的地",
-          location: [endLat, endLon]
+          formattedDistance: '0m',
+          streetName: '目的地',
+          location: [endLat, endLon],
+          coordIndex: 1
         }
       ],
-      isRoadNetwork: false
+      isRoadNetwork: false,
+      routeError: errorMessage
     };
-    this.activeStepIndex = 0;
+    this.activeStepIndex = 1;
+    this.lastMatchedCoordIndex = 0;
     return this.currentRoute;
   }
 };
-
